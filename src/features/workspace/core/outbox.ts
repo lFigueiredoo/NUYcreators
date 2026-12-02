@@ -1,5 +1,10 @@
 import { Query } from 'node-appwrite';
-import { listTableRows, updateTableRow, type Row } from '../../../lib/appwrite/data/contract';
+import {
+  getTableRow,
+  listTableRows,
+  updateTableRow,
+  type Row,
+} from '../../../lib/appwrite/data/contract';
 import { done, failure, type CoreContext, type CoreResult } from './context';
 import { deliverNotification } from './notify';
 
@@ -25,6 +30,8 @@ export type OutboxOutcome = {
   /** Falhas terminais incluídas em `failed`, retiradas da fila de retry. */
   deadLettered: number;
 };
+
+export type ApprovalEmailEvent = { eventKey: string; userId: string; panelUrl: string };
 
 /** Teto por execução: o job é idempotente, então rodar de novo continua de onde parou. */
 const BATCH = 50;
@@ -92,7 +99,10 @@ export function message(
 
 export async function processOutbox(
   ctx: CoreContext,
-  input: { limit?: number } = {},
+  input: {
+    limit?: number;
+    sendApprovalEmail?: (event: ApprovalEmailEvent) => Promise<void>;
+  } = {},
 ): Promise<CoreResult<OutboxOutcome>> {
   const limit = Math.min(Math.max(input.limit ?? BATCH, 1), BATCH);
   const pending = await listTableRows(ctx.tables, {
@@ -116,6 +126,7 @@ export async function processOutbox(
     const payload = payloadOf(event);
     const userId = text(payload.userId);
     const copy = message(type, payload);
+    const approvalEmail = type === 'creator.application_approved';
     const attempts = Math.max(0, Math.trunc(Number(event.attempts) || 0));
     // Compatibilidade com eventos que já chegaram ao teto antes desta versão.
     if (attempts >= OUTBOX_MAX_ATTEMPTS) {
@@ -124,7 +135,7 @@ export async function processOutbox(
       deadLettered += 1;
       continue;
     }
-    if (!copy || !userId) {
+    if (!approvalEmail && (!copy || !userId)) {
       // Evento sem destinatário ou sem texto conhecido: marcado como processado
       // para não travar a fila, mas contado como ignorado — não fingimos entrega.
       await settle(ctx, id, 'processed', attempts);
@@ -132,14 +143,33 @@ export async function processOutbox(
       continue;
     }
     try {
-      await deliverNotification(ctx, {
-        userId,
-        eventKey,
-        type: text(payload.type) || type,
-        title: copy.title,
-        body: copy.body,
-        referenceId: text(payload.submissionId) || text(payload.redemptionId) || null,
-      });
+      if (approvalEmail) {
+        const panelUrl = text(payload.panelUrl);
+        if (
+          !input.sendApprovalEmail ||
+          !/^[a-zA-Z0-9._-]{1,36}$/.test(userId) ||
+          event.aggregateId !== userId ||
+          eventKey !== `creator.application_approved:${userId}` ||
+          !panelUrl
+        ) {
+          throw new Error('approval_email_unavailable');
+        }
+        if (!(await stillApproved(ctx, userId))) {
+          await settle(ctx, id, 'processed', attempts);
+          skipped += 1;
+          continue;
+        }
+        await input.sendApprovalEmail({ eventKey, userId, panelUrl });
+      } else if (copy) {
+        await deliverNotification(ctx, {
+          userId,
+          eventKey,
+          type: text(payload.type) || type,
+          title: copy.title,
+          body: copy.body,
+          referenceId: text(payload.submissionId) || text(payload.redemptionId) || null,
+        });
+      }
       await settle(ctx, id, 'processed', attempts);
       processed += 1;
     } catch {
@@ -154,6 +184,20 @@ export async function processOutbox(
     }
   }
   return done({ processed, failed, skipped, deadLettered });
+}
+
+async function stillApproved(ctx: CoreContext, userId: string): Promise<boolean> {
+  try {
+    const account = await getTableRow(ctx.tables, {
+      databaseId: ctx.databaseId,
+      tableId: 'users',
+      rowId: userId,
+    });
+    return account.authUserId === userId && account.status === 'active';
+  } catch (error) {
+    if ((error as { code?: number }).code === 404) return false;
+    throw error;
+  }
 }
 
 /** Fecha o evento. A espera cresce com as tentativas — falha não vira laço quente. */

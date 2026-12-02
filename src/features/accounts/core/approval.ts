@@ -16,7 +16,7 @@ import {
   type CoreContext,
   type CoreResult,
 } from '../../workspace/core/context';
-import { recordAudit } from '../../workspace/core/record';
+import { recordAudit, recordOutbox } from '../../workspace/core/record';
 import { inTransaction } from '../../workspace/core/transaction';
 import {
   accountApprovalStatus,
@@ -152,6 +152,7 @@ export type ReviewCreatorApplicationInput = {
   decision: 'approve' | 'reject';
   reason?: string;
   expectedStatus: AccountApprovalStatus;
+  panelUrl: string;
 };
 
 /** A decision, its private explanation and its audit are one atomic commit. */
@@ -236,6 +237,14 @@ export async function reviewCreatorApplication(
       before: { status },
       after: { status: next },
     });
+    if (next === 'active') {
+      await recordOutbox(ctx, tx, {
+        type: 'creator.application_approved',
+        eventKey: `creator.application_approved:${userId}`,
+        aggregateId: userId,
+        payload: { userId, panelUrl: input.panelUrl },
+      });
+    }
     return done({ userId, status: next });
   });
 }

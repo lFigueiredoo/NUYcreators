@@ -121,6 +121,7 @@ function memory(seed: Record<string, Row[]> = {}) {
 }
 
 const USER = 'creator-1';
+const panelUrl = 'https://nuycreators.example.test/app';
 const request = {
   name: 'Ana Creator',
   email: 'ana@example.test',
@@ -231,6 +232,7 @@ describe('decisão administrativa de cadastro', () => {
     expect(
       await reviewCreatorApplication(context(db, roles), {
         userId: USER,
+        panelUrl,
         decision: 'approve',
         expectedStatus: 'pending_review',
       }),
@@ -251,6 +253,7 @@ describe('decisão administrativa de cadastro', () => {
     expect(
       await reviewCreatorApplication(admin, {
         userId: USER,
+        panelUrl,
         decision: 'approve',
         expectedStatus: 'pending_review',
       }),
@@ -266,9 +269,27 @@ describe('decisão administrativa de cadastro', () => {
     expect(db.rows('audit_logs')).toMatchObject([
       { action: 'creator.application_approved', actorId: 'admin-1' },
     ]);
+    const approvalEmail = {
+      type: 'creator.application_approved',
+      eventKey: `creator.application_approved:${USER}`,
+      aggregateId: USER,
+      payloadJson: JSON.stringify({ userId: USER, panelUrl }),
+      status: 'pending',
+    };
+    expect(db.rows('outbox_events')).toMatchObject([approvalEmail]);
     expect(
       await reviewCreatorApplication(admin, {
         userId: USER,
+        panelUrl,
+        decision: 'approve',
+        expectedStatus: 'pending_review',
+      }),
+    ).toMatchObject({ ok: false, failure: { code: 'conflict' } });
+    expect(db.rows('outbox_events')).toMatchObject([approvalEmail]);
+    expect(
+      await reviewCreatorApplication(admin, {
+        userId: USER,
+        panelUrl,
         decision: 'reject',
         reason: 'Dados incompletos',
         expectedStatus: 'pending_review',
@@ -282,6 +303,7 @@ describe('decisão administrativa de cadastro', () => {
     expect(
       await reviewCreatorApplication(admin, {
         userId: USER,
+        panelUrl,
         decision: 'reject',
         reason: ' ',
         expectedStatus: 'pending_review',
@@ -290,17 +312,20 @@ describe('decisão administrativa de cadastro', () => {
     expect(
       await reviewCreatorApplication(admin, {
         userId: USER,
+        panelUrl,
         decision: 'reject',
         reason: 'O perfil informado não pôde ser confirmado.',
         expectedStatus: 'pending_review',
       }),
     ).toMatchObject({ ok: true, value: { status: 'rejected' } });
+    expect(db.rows('outbox_events')).toHaveLength(0);
     expect(
       parseApprovalRecord(db.row('platform_settings', approvalRowId(USER)), USER)?.reason,
     ).toBe('O perfil informado não pôde ser confirmado.');
     expect(
       await reviewCreatorApplication(admin, {
         userId: USER,
+        panelUrl,
         decision: 'approve',
         expectedStatus: 'rejected',
       }),
@@ -314,6 +339,7 @@ describe('decisão administrativa de cadastro', () => {
     expect(
       await reviewCreatorApplication(admin, {
         userId: USER,
+        panelUrl,
         decision: 'approve',
         expectedStatus: 'pending_review',
       }),
@@ -322,6 +348,7 @@ describe('decisão administrativa de cadastro', () => {
     expect(
       await reviewCreatorApplication(admin, {
         userId: USER,
+        panelUrl,
         decision: 'reject',
         reason: 'Dados incompletos.',
         expectedStatus: 'pending_review',

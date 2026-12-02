@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { CoreContext } from '../../src/features/workspace/core';
 import { OUTBOX_MAX_ATTEMPTS, processOutbox } from '../../src/features/workspace/core/outbox';
 
@@ -19,10 +19,11 @@ function event(overrides: Partial<Row> = {}): Row {
   };
 }
 
-function memoryTables(rows: Row[], failDelivery = false) {
+function memoryTables(rows: Row[], failDelivery = false, users: Row[] = []) {
   const store = new Map<string, Map<string, Row>>([
     ['outbox_events', new Map(rows.map((row) => [row.$id, { ...row }]))],
     ['notifications', new Map()],
+    ['users', new Map(users.map((user) => [user.$id, user]))],
   ]);
   const table = (id: string) => store.get(id) ?? new Map<string, Row>();
   const api = {
@@ -158,5 +159,34 @@ describe('retry e dead-letter do outbox', () => {
       status: 'dead_letter',
       attempts: OUTBOX_MAX_ATTEMPTS,
     });
+  });
+
+  it('entrega a aprovação pela fila de e-mail e tenta novamente sem transportador', async () => {
+    const approval = {
+      eventKey: 'creator.application_approved:creator-1',
+      userId: 'creator-1',
+      panelUrl: 'https://nuy.example/app',
+    };
+    const pending = event({
+      eventKey: approval.eventKey,
+      type: 'creator.application_approved',
+      aggregateId: approval.userId,
+      payloadJson: JSON.stringify({ userId: approval.userId, panelUrl: approval.panelUrl }),
+    });
+    const db = memoryTables([pending], false, [
+      { $id: approval.userId, authUserId: approval.userId, status: 'active' },
+    ]);
+
+    const initial = await processOutbox(context(db.api));
+    expect(initial.ok && initial.value).toMatchObject({ failed: 1, skipped: 0 });
+    expect(db.row('outbox_events', pending.$id)).toMatchObject({ attempts: 1, status: 'pending' });
+
+    const sendApprovalEmail = vi.fn(async () => {});
+    const ctx = { ...context(db.api), now: new Date('2026-11-04T12:02:00.000Z') };
+    const result = await processOutbox(ctx, { sendApprovalEmail });
+    expect(sendApprovalEmail).toHaveBeenCalledExactlyOnceWith(approval);
+    expect(result.ok && result.value).toMatchObject({ processed: 1, failed: 0 });
+    expect(db.row('outbox_events', pending.$id)).toMatchObject({ status: 'processed' });
+    expect(db.count('notifications')).toBe(0);
   });
 });

@@ -50,7 +50,7 @@ export function AdminApprovals({
           <ShieldCheck size={19} aria-hidden="true" />
           <p>
             {outcome === 'approved'
-              ? 'Conta aprovada. A creator já pode acessar o painel com o perfil completo.'
+              ? 'Conta aprovada. O painel foi liberado e o aviso por e-mail entrou na fila.'
               : 'Cadastro recusado. O motivo está disponível para a pessoa ao acessar a conta.'}
           </p>
         </div>

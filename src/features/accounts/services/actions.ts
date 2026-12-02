@@ -1,7 +1,10 @@
 'use server';
-import { headers } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
+import { after } from 'next/server';
+import { Functions } from 'node-appwrite';
+import { SESSION_COOKIE, sessionClient } from '@/lib/appwrite/server';
 import { getEnvironment } from '@/lib/env/server';
 import { reviewCreatorApplication } from '../core/approval';
 import { approvalAdministrationContext } from './admin';
@@ -18,7 +21,8 @@ export async function reviewCreatorApplicationAction(
   data: FormData,
 ): Promise<ApprovalReviewState> {
   const origin = (await headers()).get('origin');
-  if (origin !== new URL(getEnvironment().APP_URL).origin)
+  const env = getEnvironment();
+  if (origin !== new URL(env.APP_URL).origin)
     return { message: 'Requisição não reconhecida. Recarregue a página e tente novamente.' };
   const ctx = await approvalAdministrationContext();
   if (!ctx) return { message: 'A análise de contas ainda não está disponível. Nada foi alterado.' };
@@ -43,6 +47,7 @@ export async function reviewCreatorApplicationAction(
       decision: decision as 'approve' | 'reject',
       expectedStatus: expectedStatus as 'pending_review' | 'rejected',
       reason,
+      panelUrl: new URL('/app', env.APP_URL).href,
     });
     if (!result.ok) {
       const messages: Record<string, string> = {
@@ -64,6 +69,23 @@ export async function reviewCreatorApplicationAction(
     return {
       message: 'Não foi possível confirmar a decisão. Recarregue a lista e tente novamente.',
     };
+  }
+  if (decision === 'approve' && env.APPWRITE_FUNCTIONS_ENABLED === 'true') {
+    const secret = (await cookies()).get(SESSION_COOKIE)?.value;
+    if (secret)
+      after(async () => {
+        try {
+          await new Functions(sessionClient(secret)).createExecution({
+            functionId: 'process-outbox',
+            async: true,
+          });
+        } catch (error) {
+          // A agenda da Function ainda pode processar o evento confirmado.
+          console.error('[accounts:approval-email] disparo imediato indisponível', {
+            code: (error as { code?: number }).code ?? 0,
+          });
+        }
+      });
   }
   revalidatePath('/admin/aprovacoes');
   revalidatePath('/admin/creators');
