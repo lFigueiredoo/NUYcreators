@@ -11,7 +11,7 @@ test.afterAll(async () => {
   await stack?.close();
 });
 
-test('retoma conta criada quando o e-mail falha e exige perfil e aprovação antes de liberar acesso', async ({
+test('retoma o cadastro, confirma em outra aba e mantém os dados do perfil até a aprovação', async ({
   page,
   browser,
 }) => {
@@ -47,19 +47,48 @@ test('retoma conta criada quando o e-mail falha e exige perfil e aprovação ant
   ).toBeVisible();
   const verification = stack.stub.verificationLink(email);
   expect(verification).toBeTruthy();
-  await page.goto(verification!);
-  await expect(page).toHaveURL(/\/verificar-email$/);
-  expect(stack.stub.verificationLink(email)).toBeTruthy();
-  await page.getByRole('button', { name: 'Confirmar meu e-mail', exact: true }).click();
-  await expect(page).toHaveURL(/\/onboarding\?verification=verified$/);
-  expect(stack.stub.verificationLink(email)).toBeNull();
 
+  await page.getByRole('link', { name: 'Continuar para o perfil' }).click();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  const timestamp = await page.evaluate(() => performance.timeOrigin);
+  await expect(page.getByText('Verifique seu e-mail antes de salvar o perfil.')).toBeVisible();
   await page.getByLabel('Telefone', { exact: true }).fill('(83) 99999-0000');
   await page.getByLabel('Cidade', { exact: true }).fill('Pedras de Fogo');
   await page.getByLabel('UF', { exact: true }).selectOption('PB');
   await page.getByLabel('Data de nascimento').fill('2000-01-01');
+  await page.getByLabel('Seu universo').selectOption('beleza');
+  await page.getByLabel('Instagram').fill('https://www.instagram.com/cadastro-nuy/');
   await page.getByRole('checkbox').check();
-  await page.getByRole('button', { name: 'Salvar meu perfil' }).click();
+  const save = page.getByRole('button', { name: 'Salvar meu perfil' });
+  await expect(save).toBeDisabled();
+
+  const confirmation = await page.context().newPage();
+  try {
+    await confirmation.goto(verification!);
+    await expect(confirmation).toHaveURL(/\/verificar-email$/);
+    expect(stack.stub.verificationLink(email)).toBeTruthy();
+    await confirmation.getByRole('button', { name: 'Confirmar meu e-mail', exact: true }).click();
+    await expect(confirmation).toHaveURL(/\/onboarding\?verification=verified$/);
+    expect(stack.stub.verificationLink(email)).toBeNull();
+  } finally {
+    await confirmation.close();
+  }
+
+  await page.bringToFront();
+  await expect(page.getByText('E-mail confirmado.', { exact: false })).toBeVisible({
+    timeout: 20_000,
+  });
+  await expect(save).toBeEnabled();
+  await expect(page).toHaveURL(/\/onboarding$/);
+  expect(await page.evaluate(() => performance.timeOrigin)).toBe(timestamp);
+  await expect(page.getByLabel('Telefone', { exact: true })).toHaveValue('(83) 99999-0000');
+  await expect(page.getByLabel('Cidade', { exact: true })).toHaveValue('Pedras de Fogo');
+  await expect(page.getByLabel('UF', { exact: true })).toHaveValue('PB');
+  await expect(page.getByLabel('Data de nascimento')).toHaveValue('2000-01-01');
+  await expect(page.getByLabel('Seu universo')).toHaveValue('beleza');
+  await expect(page.getByLabel('Instagram')).toHaveValue('https://www.instagram.com/cadastro-nuy/');
+  await expect(page.getByRole('checkbox')).toBeChecked();
+  await save.click();
   await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
   await page.goto(`${stack.origin}/app`);
   await expect(page).toHaveURL(/\/aguardando-aprovacao$/);

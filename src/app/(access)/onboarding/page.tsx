@@ -8,33 +8,20 @@ import { currentAccountApproval } from '@/features/accounts/services/creator';
 import { signedInRoute } from '@/features/auth/services/onboarding-gate';
 import { getEnvironment } from '@/lib/env/server';
 import { logoutAction } from '@/features/auth/services/actions';
-import { VerificationResendForm } from '@/features/auth/components/auth-recovery-forms';
+import { OnboardingVerification } from '@/features/auth/components/onboarding-verification';
 import { CURRENT_TERMS_VERSION } from '@/features/legal/versions';
 import { AuthLayout } from '@/features/auth/components/auth-access-shell';
 import { AuthFormShell } from '@/features/auth/components/auth-form-shell';
 import { OnboardingForm } from '@/features/profiles/components/onboarding-form';
 import styles from '@/features/auth/components/auth-access.module.css';
 
-/**
- * Onboarding na identidade da Proposta C — camada visual apenas.
- *
- * A guarda e o fluxo continuam idênticos: sem autenticação configurada a tela
- * declara o estado (nenhum perfil criado); sem sessão, redireciona para
- * `/login`; com sessão, mostra o formulário de perfil, o reenvio da verificação
- * (quando o e-mail ainda não está confirmado) e a saída da conta — as mesmas
- * server actions `resendAction` e `logoutAction`.
- */
 export const dynamic = 'force-dynamic';
 export const metadata = {
   title: 'Seu perfil',
   robots: { index: false, follow: false },
 };
 
-export default async function Onboarding({
-  searchParams,
-}: {
-  searchParams: Promise<{ verification?: string }>;
-}) {
+export default async function Onboarding() {
   if (!authConfigured())
     return (
       <AuthLayout band="compact">
@@ -67,7 +54,6 @@ export default async function Onboarding({
   const profile = await readOwnProfile(secret, user.$id);
   if (profile?.onboardingCompletedAt || approval === 'rejected' || approval === 'unavailable')
     redirect(signedInRoute(profile, [], approval));
-  const params = await searchParams;
 
   return (
     <AuthLayout band="compact">
@@ -79,22 +65,10 @@ export default async function Onboarding({
         }
         lead="Seus dados, seu universo de criação e, se quiser, suas redes — o passo que prepara a sua participação na comunidade."
       >
-        {!user.emailVerification && (
-          <div className={styles.block}>
-            <p className={styles.notice} role="status">
-              <Info size={16} aria-hidden="true" />
-              Verifique seu e-mail antes de salvar o perfil.
-            </p>
-            <VerificationResendForm />
-          </div>
-        )}
-        {params.verification === 'verified' && user.emailVerification && (
-          <p className={`${styles.message} ${styles.success}`} role="status" aria-live="polite">
-            E-mail confirmado. Agora complete seu perfil para a análise da equipe NUY.
-          </p>
-        )}
+        <OnboardingVerification userId={user.$id} verified={user.emailVerification} />
 
         <OnboardingForm
+          key={user.$id}
           name={user.name}
           enabled={
             user.emailVerification &&
