@@ -4,6 +4,7 @@ import { Clock3, ShieldCheck, CircleAlert } from 'lucide-react';
 import { AuthLayout } from '@/features/auth/components/auth-access-shell';
 import { AuthFormShell } from '@/features/auth/components/auth-form-shell';
 import { logoutAction } from '@/features/auth/services/actions';
+import { ApprovalStatusRefresh } from '@/features/accounts/components/approval-status-refresh';
 import {
   currentAccountApproval,
   ownCreatorApplication,
@@ -55,9 +56,10 @@ export default async function AwaitingApproval() {
             ? 'Tente consultar novamente em instantes. Se precisar, fale com a equipe NUY.'
             : rejected
               ? 'A equipe NUY analisou sua solicitação. Confira a orientação abaixo antes de entrar em contato.'
-              : 'Recebemos seu perfil. A equipe NUY vai conferir seus dados e liberar o acesso à comunidade após a aprovação.'
+              : 'Recebemos seu perfil. Assim que a equipe NUY aprovar o cadastro, o painel será aberto automaticamente.'
         }
       >
+        {!rejected && <ApprovalStatusRefresh userId={user.$id} />}
         <div className={approvalStyles.statusBox}>
           <Icon size={24} aria-hidden="true" />
           <div>

@@ -11,7 +11,7 @@ test.afterAll(async () => {
   await stack?.close();
 });
 
-test('retoma o cadastro, confirma em outra aba e mantém os dados do perfil até a aprovação', async ({
+test('retoma o cadastro, preserva o perfil e libera o painel automaticamente após a aprovação', async ({
   page,
   browser,
 }) => {
@@ -92,6 +92,9 @@ test('retoma o cadastro, confirma em outra aba e mantém os dados do perfil até
   await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
   await page.goto(`${stack.origin}/app`);
   await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
+  await expect(
+    page.getByRole('heading', { name: 'Seu cadastro está em análise.', exact: true }),
+  ).toBeVisible();
 
   const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
@@ -110,6 +113,7 @@ test('retoma o cadastro, confirma em outra aba e mantém os dados do perfil até
     await adminContext.close();
   }
 
-  await page.goto(`${stack.origin}/app`);
-  await expect(page).toHaveURL(/\/app$/);
+  await page.bringToFront();
+  await expect(page).toHaveURL(/\/app$/, { timeout: 25_000 });
+  await expect(page.getByRole('heading', { name: 'Olá, Creator.', exact: true })).toBeVisible();
 });

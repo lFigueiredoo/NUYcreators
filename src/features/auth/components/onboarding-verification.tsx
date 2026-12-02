@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
 import { Info } from 'lucide-react';
 import { VerificationResendForm } from './auth-recovery-forms';
+import { useAccountStatusRefresh } from './use-account-status-refresh';
 import styles from './auth-access.module.css';
+
+function isVerified(status: Record<string, unknown>) {
+  return status.verified === true;
+}
 
 export function OnboardingVerification({
   userId,
@@ -13,49 +16,7 @@ export function OnboardingVerification({
   userId: string;
   verified: boolean;
 }) {
-  const router = useRouter();
-
-  useEffect(() => {
-    if (verified) return;
-
-    let inFlight: AbortController | undefined;
-
-    async function checkVerification() {
-      if (inFlight || document.visibilityState !== 'visible') return;
-
-      const request = new AbortController();
-      inFlight = request;
-      const timeout = window.setTimeout(() => request.abort(), 8_000);
-      try {
-        const response = await fetch('/api/auth/email-verification', {
-          cache: 'no-store',
-          headers: { 'X-NUY-Account': userId },
-          signal: request.signal,
-        });
-        if (!response.ok) return;
-
-        const status = await response.json();
-        // A atualização do Next mantém o formulário montado e reconfere as guardas no servidor.
-        if (status.verified === true && !request.signal.aborted) router.refresh();
-      } catch {
-        // A próxima consulta pode prosseguir sem interromper o preenchimento.
-      } finally {
-        window.clearTimeout(timeout);
-        inFlight = undefined;
-      }
-    }
-
-    window.addEventListener('focus', checkVerification);
-    document.addEventListener('visibilitychange', checkVerification);
-    const timer = window.setInterval(checkVerification, 12_000);
-
-    return () => {
-      inFlight?.abort();
-      window.clearInterval(timer);
-      window.removeEventListener('focus', checkVerification);
-      document.removeEventListener('visibilitychange', checkVerification);
-    };
-  }, [router, userId, verified]);
+  useAccountStatusRefresh(verified ? null : '/api/auth/email-verification', userId, isVerified);
 
   return (
     <div className={styles.block}>
