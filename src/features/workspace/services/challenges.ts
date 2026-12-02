@@ -1,11 +1,13 @@
 import 'server-only';
 import { Query } from 'node-appwrite';
-import { functionsOnline } from './commands';
-import type { DailyActivity } from '@/features/regulation/daily-activities';
+import { mediaConfigured } from '@/lib/appwrite/media';
+import { functionsOnline, operationsOnline } from './commands';
+import { brasiliaDate, type DailyActivity } from '@/features/regulation/daily-activities';
 import { challengeBucket, type ChallengeTab } from '../domain/status';
 import { isVisibleToCreators } from '../domain/catalog';
 import { parseRequirementConfig, type RequirementConfig } from '../domain/requirements';
 import {
+  countSession,
   first,
   flag,
   integer,
@@ -21,28 +23,49 @@ import {
 
 const SCOPE = 'desafios';
 
-export async function loadDailyActivities(secret: string, userId: string): Promise<DailyActivity[]> {
-  const result = await listSession(secret, SCOPE, 'daily_activities', (document) => ({
-    id: text(document.$id),
-    name: text(document.name),
-    platform: text(document.platform),
-    format: text(document.format),
-    points: integer(document.points),
-    dailyLimit: integer(document.dailyLimit),
-    active: flag(document.active),
-    rules: text(document.rules),
-  }), { queries: [Query.equal('active', true), Query.orderAsc('name')], limit: 100 });
+export async function loadDailyActivities(
+  secret: string,
+  userId: string,
+  now: Date,
+): Promise<DailyActivity[]> {
+  const result = await listSession(
+    secret,
+    SCOPE,
+    'daily_activities',
+    (document) => ({
+      id: text(document.$id),
+      name: text(document.name),
+      platform: text(document.platform),
+      format: text(document.format),
+      points: integer(document.points),
+      dailyLimit: integer(document.dailyLimit),
+      active: flag(document.active),
+      rules: text(document.rules),
+    }),
+    { queries: [Query.equal('active', true), Query.orderAsc('name')], limit: 100 },
+  );
   if (result.state !== 'ok') return [];
-  const submissions = await listSession(secret, SCOPE, 'challenge_submissions', (document) => ({
-    activityId: text(document.dailyActivityId),
-    status: text(document.status),
-    submittedAt: text(document.submittedAt),
-  }), { queries: [Query.equal('userId', userId), Query.orderDesc('submittedAt')], limit: 100 });
-  if (submissions.state !== 'ok') return result.items;
-  const latest = new Map<string, string>();
-  for (const submission of submissions.items)
-    if (submission.activityId && !latest.has(submission.activityId)) latest.set(submission.activityId, submission.status);
-  return result.items.map((item) => ({ ...item, submissionStatus: latest.get(item.id) ?? null }));
+
+  const date = brasiliaDate(now);
+  const activities: DailyActivity[] = [];
+  const batchSize = 10;
+  for (let offset = 0; offset < result.items.length; offset += batchSize) {
+    const batch = result.items.slice(offset, offset + batchSize);
+    activities.push(
+      ...(await Promise.all(
+        batch.map(async (item) => ({
+          ...item,
+          submittedToday: await countSession(secret, SCOPE, 'challenge_submissions', [
+            Query.equal('dailyActivityId', item.id),
+            Query.equal('userId', userId),
+            Query.equal('activityDate', date),
+            Query.notEqual('status', 'rejected'),
+          ]),
+        })),
+      )),
+    );
+  }
+  return activities;
 }
 
 export type Challenge = {
@@ -68,6 +91,8 @@ export type Participation = { id: string; challengeId: string; status: string; j
 export type Submission = {
   id: string;
   challengeId: string;
+  dailyActivityId?: string | null;
+  pointsSnapshot?: number | null;
   status: string;
   submittedAt: string;
   revision: number;
@@ -123,6 +148,8 @@ export function mapSubmission(document: Document): Submission {
   return {
     id: text(document.$id),
     challengeId: text(document.challengeId),
+    dailyActivityId: optionalText(document.dailyActivityId),
+    pointsSnapshot: optionalInteger(document.pointsSnapshot),
     status: text(document.status),
     submittedAt: text(document.submittedAt),
     revision: integer(document.revision),
@@ -250,6 +277,10 @@ export type ChallengeDetail = {
  */
 export function participationEnabled(): boolean {
   return functionsOnline();
+}
+
+export function dailySubmissionEnabled(): boolean {
+  return operationsOnline() && mediaConfigured();
 }
 
 /**

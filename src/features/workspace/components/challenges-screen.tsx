@@ -85,8 +85,13 @@ const dailyPlatformIcons = {
  * quando um envio está disponível. Assim, a interface não promete uma operação
  * automática que ainda dependa de liberação ou de aprovação da equipe NUY.
  */
-function DailyChallengesPanel({ activities }: { activities?: DailyActivity[] }) {
-  const configured = Boolean(activities?.length);
+function DailyChallengesPanel({
+  activities,
+  submissionsEnabled,
+}: {
+  activities?: DailyActivity[];
+  submissionsEnabled: boolean;
+}) {
   const items = activities?.length
     ? activities.map((item) => ({
         ...item,
@@ -134,7 +139,8 @@ function DailyChallengesPanel({ activities }: { activities?: DailyActivity[] }) 
             </thead>
             <tbody>
               {items.map((item) => {
-                const Icon = dailyPlatformIcons[item.platform as keyof typeof dailyPlatformIcons] ?? Sparkles;
+                const Icon =
+                  dailyPlatformIcons[item.platform as keyof typeof dailyPlatformIcons] ?? Sparkles;
                 return (
                   <tr key={item.id}>
                     <td data-label="Plataforma">
@@ -148,12 +154,21 @@ function DailyChallengesPanel({ activities }: { activities?: DailyActivity[] }) 
                     </td>
                     <td data-label="Limite diário e regras">
                       {item.rule}
-                      {configured ? (
-                        <div style={{ marginTop: 10 }}>
-                          {('submissionStatus' in item && item.submissionStatus === 'pending') ? (
-                            <span>Envio em análise</span>
-                          ) : ('submissionStatus' in item && item.submissionStatus === 'approved') ? (
-                            <span>Envio aprovado</span>
+                      {'submittedToday' in item ? (
+                        <>
+                          {item.submittedToday !== null && item.dailyLimit > 0 ? (
+                            <p className={styles.statHint}>
+                              {item.submittedToday} de {item.dailyLimit} envios de hoje.
+                            </p>
+                          ) : null}
+                          {!submissionsEnabled ? (
+                            <p className={styles.statHint}>Envios indisponíveis no momento.</p>
+                          ) : item.submittedToday === null ? (
+                            <p className={styles.statHint}>
+                              Não foi possível conferir seus envios. Recarregue a página.
+                            </p>
+                          ) : item.dailyLimit > 0 && item.submittedToday >= item.dailyLimit ? (
+                            <p className={styles.statHint}>Limite diário atingido.</p>
                           ) : (
                             <SubmitContentForm
                               challengeId=""
@@ -162,7 +177,7 @@ function DailyChallengesPanel({ activities }: { activities?: DailyActivity[] }) 
                               returnTo="/app/desafios"
                             />
                           )}
-                        </div>
+                        </>
                       ) : null}
                     </td>
                   </tr>
@@ -223,11 +238,13 @@ export function ChallengesScreen({
   tab,
   now,
   dailyActivities,
+  dailySubmissionsEnabled = false,
 }: {
   view: ChallengeView[] | null;
   tab: ChallengeTab;
   now: Date;
   dailyActivities?: DailyActivity[];
+  dailySubmissionsEnabled?: boolean;
 }) {
   // Sem leitura (`view === null`) as abas vêm sem contagem e a tela mostra
   // "indisponível" — o vazio com histórico nunca é montado sem número real.
@@ -254,7 +271,10 @@ export function ChallengesScreen({
         className={styles.enter}
       />
 
-      <DailyChallengesPanel activities={dailyActivities} />
+      <DailyChallengesPanel
+        activities={dailyActivities}
+        submissionsEnabled={dailySubmissionsEnabled}
+      />
 
       <Tabs
         items={counts}
@@ -310,13 +330,7 @@ export function ChallengesScreen({
   );
 }
 
-function RequirementItem({
-  requirement,
-  isLive,
-}: {
-  requirement: Requirement;
-  isLive: boolean;
-}) {
+function RequirementItem({ requirement, isLive }: { requirement: Requirement; isLive: boolean }) {
   const entries = configEntries(requirement.config);
   const simple = entries.length === 1 && entries[0].key === 'value';
   const label =

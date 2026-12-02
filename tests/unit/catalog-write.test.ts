@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   rowId,
   saveChallenge,
+  saveDailyActivity,
   saveReward,
   type CoreContext,
 } from '../../src/features/workspace/core';
@@ -56,6 +57,8 @@ function ledger(seed: Record<string, Row[]> = {}) {
       total: table(tableId).size,
     }),
     createRow: async (params: Write) => {
+      if (table(params.tableId).has(params.rowId))
+        throw Object.assign(new Error('duplicate'), { code: 409 });
       writes.push(params);
       const row = { ...params.data, $id: params.rowId, $permissions: params.permissions ?? [] };
       table(params.tableId).set(params.rowId, row);
@@ -120,6 +123,63 @@ const challenge = (name: string): ChallengeDraft => ({
 });
 
 const live = [Permission.read(Role.users())];
+
+it('criar atividade diária repetida não sobrescreve a configuração existente', async () => {
+  const db = ledger();
+  const ctx = context(db.api);
+  const draft = {
+    name: 'Stories NUY',
+    platform: 'Instagram',
+    format: 'Stories',
+    points: 1,
+    dailyLimit: 10,
+    active: true,
+    rules: 'Mostre o produto na rotina.',
+  };
+  const id = rowId('daily', 'stories nuy');
+  expect(await saveDailyActivity(ctx, draft)).toMatchObject({
+    ok: true,
+    value: { activityId: id, version: 1 },
+  });
+  expect(
+    await saveDailyActivity(ctx, { ...draft, name: ' stories NUY ', points: 99 }),
+  ).toMatchObject({
+    ok: false,
+    failure: { code: 'conflict' },
+  });
+  expect(db.row('daily_activities', id)).toMatchObject({
+    points: 1,
+    version: 1,
+    $permissions: live,
+  });
+  expect(
+    await saveDailyActivity(ctx, {
+      ...draft,
+      activityId: id,
+      expectedVersion: 1,
+      dailyLimit: 5,
+      active: false,
+    }),
+  ).toMatchObject({ ok: true, value: { version: 2 } });
+  expect(
+    await saveDailyActivity(ctx, { ...draft, activityId: id, expectedVersion: 1 }),
+  ).toMatchObject({
+    ok: false,
+    failure: { code: 'conflict' },
+  });
+  expect(db.row('daily_activities', id)).toMatchObject({
+    dailyLimit: 5,
+    version: 2,
+    $permissions: [],
+  });
+  expect(
+    await saveDailyActivity(ctx, { ...draft, activityId: 'nao-existe', expectedVersion: 1 }),
+  ).toMatchObject({
+    ok: false,
+    failure: { code: 'not_found' },
+  });
+  expect(db.row('daily_activities', 'nao-existe')).toBeUndefined();
+});
 const challengeRow = (status: string, version: number, permissions = live): Row[] => [
   {
     $id: challengeId,

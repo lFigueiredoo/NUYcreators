@@ -14,7 +14,7 @@ import {
   MailCheck,
   ShieldCheck,
 } from 'lucide-react';
-import { recoveryAction, resetAction, verifyAction } from '../services/actions';
+import { recoveryAction, resendAction, resetAction, verifyAction } from '../services/actions';
 import { AuthFormShell } from './auth-form-shell';
 import styles from './auth-access.module.css';
 
@@ -110,7 +110,7 @@ export function RecoveryScreen({ configured }: { configured: boolean }) {
             Confira <em>seu e-mail.</em>
           </>
         }
-        lead="Enviamos as instruções de recuperação para o endereço informado."
+        lead="Se o endereço estiver cadastrado, você receberá as instruções de recuperação."
       >
         <div className={styles.done}>
           <span className={styles.doneIcon} aria-hidden="true">
@@ -305,7 +305,30 @@ export function ResetScreen({ configured, hasToken }: { configured: boolean; has
  * que apenas abrem o GET não verificam a conta. Sem token, a tela orienta a
  * pessoa a conferir a caixa de entrada.
  */
-export function VerifyScreen({ configured, hasToken }: { configured: boolean; hasToken: boolean }) {
+export function VerificationResendForm() {
+  const [state, action, pending] = useActionState(resendAction, { message: '' });
+
+  return (
+    <form action={action}>
+      <button type="submit" className={styles.ghost} disabled={pending} aria-busy={pending}>
+        {pending ? 'Enviando…' : 'Reenviar e-mail de confirmação'}
+      </button>
+      <Status message={state.message} success={state.success} />
+    </form>
+  );
+}
+
+export function VerifyScreen({
+  configured,
+  hasToken,
+  hasSession,
+  deliveryFailed,
+}: {
+  configured: boolean;
+  hasToken: boolean;
+  hasSession: boolean;
+  deliveryFailed: boolean;
+}) {
   const [state, action, pending] = useActionState(verifyAction, { message: '' });
 
   if (state.success)
@@ -316,14 +339,14 @@ export function VerifyScreen({ configured, hasToken }: { configured: boolean; ha
             E-mail <em>confirmado.</em>
           </>
         }
-        lead="Seu endereço foi verificado. Vamos levar você para o próximo passo."
+        lead="Seu endereço foi verificado. Entre com a conta que você confirmou para continuar."
       >
         <div className={styles.done}>
           <span className={styles.doneIcon} aria-hidden="true">
             <CircleCheck size={22} />
           </span>
-          <Link className={`${styles.submit} ${styles.doneAction}`} href="/onboarding">
-            Completar meu perfil
+          <Link className={`${styles.submit} ${styles.doneAction}`} href="/login">
+            Entrar para continuar
             <ArrowRight size={17} aria-hidden="true" className={styles.arrow} />
           </Link>
         </div>
@@ -337,7 +360,11 @@ export function VerifyScreen({ configured, hasToken }: { configured: boolean; ha
           Só falta <em>confirmar seu e-mail.</em>
         </>
       }
-      lead="Enviamos um link de verificação para o seu endereço."
+      lead={
+        hasToken
+          ? 'Confirme seu endereço para continuar o cadastro.'
+          : 'Abra o link de confirmação na sua caixa de entrada ou na pasta de spam.'
+      }
     >
       {hasToken ? (
         <form action={action} className={styles.form}>
@@ -359,16 +386,16 @@ export function VerifyScreen({ configured, hasToken }: { configured: boolean; ha
         </form>
       ) : (
         <div className={styles.form}>
-          <Notice>
-            Cadastro concluído. Abra o link que enviamos para o seu e-mail; depois da confirmação,
-            você será encaminhado automaticamente para completar o perfil.
-          </Notice>
-          <Link className={styles.submit} href="/login">
-            Ir para o login
+          {deliveryFailed && hasSession && (
+            <Notice>Sua conta foi criada, mas o e-mail de confirmação não pôde ser enviado.</Notice>
+          )}
+          <Link className={styles.submit} href={hasSession ? '/onboarding' : '/login'}>
+            {hasSession ? 'Continuar para o perfil' : 'Entrar na minha conta'}
             <ArrowRight size={17} aria-hidden="true" className={styles.arrow} />
           </Link>
         </div>
       )}
+      {configured && hasSession && <VerificationResendForm />}
     </AuthFormShell>
   );
 }

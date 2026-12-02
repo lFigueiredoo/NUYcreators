@@ -222,12 +222,23 @@ function SubmissionDetail({ submission }: { submission: AdminSubmissionDetail })
     <div className={styles.stack}>
       <ScreenHeader
         kicker="Envio"
-        title={submission.challengeName}
+        title={submission.dailyActivityName || submission.challengeName}
         intro={`Enviado em ${stampIn(submission.submittedAt)} · revisão ${submission.revision}`}
         action={<Pill view={submissionView(submission.status)} />}
       />
-      {submission.fileId ? (
-        <p><a className={styles.tableLink} href={`/app/midia/${submission.fileId}`} target="_blank" rel="noreferrer">Abrir print/screenshot</a></p>
+      {submission.printAvailable ? (
+        <p>
+          <a
+            className={styles.tableLink}
+            href={`/admin/submissoes/${submission.submissionId}/print`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Abrir print do envio
+          </a>
+        </p>
+      ) : submission.fileId ? (
+        <p className={styles.formHint}>O print deste envio está indisponível para visualização.</p>
       ) : null}
 
       <div className={styles.cols}>

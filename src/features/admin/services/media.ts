@@ -3,6 +3,7 @@ import { Query } from 'node-appwrite';
 import { databaseId, listTableRows, opsTables } from '@/lib/appwrite/data';
 import { createMediaFile, deleteMediaFile, mediaConfigured } from '@/lib/appwrite/media';
 import { mediaExtension, mediaIssue } from '@/features/workspace/domain/media';
+import { readStoredInfluencers } from './influencers';
 
 /**
  * A imagem do formulário de catálogo: subir, trocar, remover — e não deixar lixo.
@@ -131,6 +132,7 @@ export async function retireReplaced(replaced: string | null, newFileId: string)
  */
 async function stillReferenced(fileId: string): Promise<boolean> {
   try {
+    if ((await readStoredInfluencers()).some((item) => item.fileId === fileId)) return true;
     const tables = opsTables();
     const query = [Query.equal('imageFileId', fileId), Query.limit(1)];
     for (const tableId of ['challenges', 'rewards'] as const) {

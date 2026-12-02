@@ -1,8 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-test('o carrossel mantém acessibilidade com movimento reduzido', async ({
-  page,
-}) => {
+test('o teclado mostra todas as fotos do carrossel com movimento reduzido', async ({ page }) => {
   const mobile = test.info().project.name === 'mobile';
   await page.setViewportSize({ width: mobile ? 390 : 1440, height: mobile ? 844 : 1000 });
   await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -13,40 +11,63 @@ test('o carrossel mantém acessibilidade com movimento reduzido', async ({
   const announcement = community.locator('[aria-live="polite"]');
 
   await track.focus();
-  await track.press('ArrowRight');
+  await track.press('End');
   await expect(track).toBeFocused();
+  await expect(announcement).toHaveText(/@bylaricavalcanti, foto 7 de 7/);
+  const lastPhoto = track.getByRole('img', { name: /@bylaricavalcanti/ });
+  await expect
+    .poll(() =>
+      lastPhoto.evaluate((image) => {
+        const photo = image.getBoundingClientRect();
+        const viewport = image.closest('#editorial-creator-track')!.getBoundingClientRect();
+        return (
+          (Math.min(photo.right, viewport.right) - Math.max(photo.left, viewport.left)) /
+          photo.width
+        );
+      }),
+    )
+    .toBeGreaterThan(0.99);
+  await track.press('Home');
   await expect(announcement).toHaveText(/@thay_emilyane, foto 1 de 7/);
-  await expect(community.locator('#editorial-creator-track > div')).toHaveCSS(
-    'animation-name',
-    'none',
-  );
+  await track.press('ArrowRight');
+  await expect(announcement).toHaveText(/@jusouza_blog, foto 2 de 7/);
+  await expect.poll(() => track.evaluate((node) => node.scrollLeft)).toBeGreaterThan(0);
+  await community.getByRole('button', { name: 'Ver fotos anteriores' }).click();
+  await expect.poll(() => track.evaluate((node) => node.scrollLeft)).toBe(0);
 });
 
-test('o carrossel se move continuamente sem intervalo', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
+test('o carrossel mantém rolagem contínua e permite pausar e retornar', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/');
   const community = page.locator('#comunidade');
-  const track = community.locator('#editorial-creator-track > div');
-  await community.scrollIntoViewIfNeeded();
-  await expect(track).toHaveCSS('animation-name', /editorial-marquee/);
-  const before = await track.evaluate((element) => getComputedStyle(element).transform);
-  await page.waitForTimeout(1200);
-  const after = await track.evaluate((element) => getComputedStyle(element).transform);
-  expect(after).not.toBe(before);
+  const track = community.getByRole('group', { name: 'Fotos das criadoras NUY' });
+  const scrollLeft = () => track.evaluate((node) => node.scrollLeft);
+  await track.scrollIntoViewIfNeeded();
+  await expect.poll(scrollLeft).toBeGreaterThan(20);
+  await community.getByRole('button', { name: 'Pausar carrossel' }).click();
+  const paused = await scrollLeft();
+  await page.waitForTimeout(250);
+  expect(await scrollLeft()).toBe(paused);
+  await community.getByRole('button', { name: 'Reproduzir carrossel' }).click();
+  await expect(community.getByRole('button', { name: 'Pausar carrossel' })).toBeVisible();
+  await track.scrollIntoViewIfNeeded();
+  await expect.poll(scrollLeft).toBeGreaterThan(paused + 20);
 });
 
 test('movimento reduzido desativa o movimento contínuo', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 1000 });
   await page.emulateMedia({ reducedMotion: 'no-preference' });
   await page.goto('/');
   const community = page.locator('#comunidade');
-  await community.scrollIntoViewIfNeeded();
+  const track = community.getByRole('group', { name: 'Fotos das criadoras NUY' });
+  await track.scrollIntoViewIfNeeded();
+  await expect.poll(() => track.evaluate((node) => node.scrollLeft)).toBeGreaterThan(20);
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await expect(community.locator('#editorial-creator-track > div')).toHaveCSS(
-    'animation-name',
-    'none',
-  );
+  await expect(community.getByRole('button', { name: 'Pausar carrossel' })).toHaveCount(0);
+  const stopped = await track.evaluate((node) => node.scrollLeft);
+  await page.waitForTimeout(250);
+  expect(await track.evaluate((node) => node.scrollLeft)).toBe(stopped);
+  await community.getByRole('button', { name: 'Ver próximas fotos' }).click();
+  await expect.poll(() => track.evaluate((node) => node.scrollLeft)).toBeGreaterThan(stopped);
 });
 
 test('o FAQ expande e recolhe por teclado com foco visível', async ({ page }) => {

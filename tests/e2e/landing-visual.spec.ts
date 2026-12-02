@@ -39,7 +39,9 @@ test('a Editorial mantém a composição aprovada em desktop e celular', async (
   await expect(community.getByRole('heading', { level: 2 })).toHaveText(
     /Feito com quem\s*cuida da casa\./,
   );
-  await expect(community.locator('figcaption')).toHaveText(creators);
+  await expect(community.locator('figure:not([aria-hidden="true"]) figcaption')).toHaveText(
+    creators,
+  );
   const carousel = community.getByRole('group', { name: 'Fotos das criadoras NUY' });
   const positions = await carousel.evaluate((track) => {
     const view = track.getBoundingClientRect();

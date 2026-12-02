@@ -1,10 +1,17 @@
+'use client';
+
+import { useActionState } from 'react';
 import type { AdminDailyActivity } from '@/features/workspace/core';
 import type { AdminOutcome } from '../services/console';
 import { Block, ScreenHeader } from '@/features/workspace/components/ui/screen';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
 
-type SaveAction = (formData: FormData) => Promise<void>;
+export type DailyActivityFormState = { message: string; success?: boolean; formKey?: string };
+type SaveAction = (
+  previous: DailyActivityFormState,
+  formData: FormData,
+) => Promise<DailyActivityFormState>;
 
 function ActivityFields({
   item,
@@ -15,13 +22,19 @@ function ActivityFields({
 }) {
   return (
     <>
-      {item ? <input type="hidden" name="activityId" value={item.activityId} /> : null}
+      {item ? (
+        <>
+          <input type="hidden" name="activityId" value={item.activityId} />
+          <input type="hidden" name="expectedVersion" value={item.version} />
+        </>
+      ) : null}
       <div className={styles.dailyFormGrid}>
         <label className={styles.dailyField}>
           <span>Nome da atividade</span>
           <input
             name="name"
             required
+            maxLength={255}
             defaultValue={item?.name}
             placeholder="Ex.: Reel mostrando o produto"
           />
@@ -32,6 +45,7 @@ function ActivityFields({
           <input
             name="platform"
             required
+            maxLength={255}
             defaultValue={item?.platform}
             placeholder="Instagram, TikTok ou Shopee"
           />
@@ -41,13 +55,21 @@ function ActivityFields({
           <input
             name="format"
             required
+            maxLength={255}
             defaultValue={item?.format}
             placeholder="Ex.: Reel, story ou live"
           />
         </label>
         <label className={styles.dailyField}>
           <span>Pontos por envio</span>
-          <input name="points" required type="number" min="0" defaultValue={item?.points ?? 10} />
+          <input
+            name="points"
+            required
+            type="number"
+            min="0"
+            max="2147483647"
+            defaultValue={item?.points ?? 10}
+          />
           <small>Entram no ranking depois da aprovação.</small>
         </label>
         <label className={styles.dailyField}>
@@ -57,6 +79,7 @@ function ActivityFields({
             required
             type="number"
             min="1"
+            max="2147483647"
             defaultValue={item?.dailyLimit ?? 1}
           />
         </label>
@@ -66,6 +89,7 @@ function ActivityFields({
         <textarea
           name="rules"
           required
+          maxLength={5000}
           defaultValue={item?.rules}
           placeholder="Explique em uma frase o que a creator precisa mostrar ou fazer."
         />
@@ -85,6 +109,38 @@ function ActivityFields({
         </span>
       </label>
     </>
+  );
+}
+
+function ActivityForm({ item, save }: { item?: AdminDailyActivity; save: SaveAction }) {
+  const [state, action, pending] = useActionState(save, { message: '' });
+  return (
+    <form action={action} className={styles.dailyForm} onReset={(event) => event.preventDefault()}>
+      <ActivityFields key={item?.version ?? state.formKey} item={item} editing={Boolean(item)} />
+      <div className={styles.actions}>
+        <button
+          type="submit"
+          className={`${appStyles.button} ${appStyles.buttonPrimary}`}
+          disabled={pending}
+          aria-busy={pending}
+        >
+          {pending ? 'Salvando…' : item ? 'Salvar alterações' : 'Criar atividade'}
+        </button>
+        {!item && (
+          <span className={styles.dailyFormHint}>
+            Para mudar uma atividade já cadastrada, use Editar na lista.
+          </span>
+        )}
+      </div>
+      {state.message && (
+        <p
+          className={`${appStyles.formStatus} ${state.success ? appStyles.formSuccess : appStyles.formError}`}
+          role={state.success ? 'status' : 'alert'}
+        >
+          {state.message}
+        </p>
+      )}
+    </form>
   );
 }
 
@@ -140,15 +196,7 @@ export function DailyActivitiesScreen({
               </span>
             </div>
           </div>
-          <form action={save} className={styles.dailyForm}>
-            <ActivityFields />
-            <div className={styles.actions}>
-              <button type="submit" className={`${appStyles.button} ${appStyles.buttonPrimary}`}>
-                Criar atividade
-              </button>
-              <span className={styles.dailyFormHint}>Você poderá editar ou pausar depois.</span>
-            </div>
-          </form>
+          <ActivityForm save={save} />
         </div>
       </Block>
       <Block
@@ -195,17 +243,7 @@ export function DailyActivitiesScreen({
                   <p className={styles.dailyEditIntro}>
                     Ajuste os dados abaixo. Pausar não remove o histórico de envios.
                   </p>
-                  <form action={save} className={styles.dailyForm}>
-                    <ActivityFields item={item} editing />
-                    <div className={styles.actions}>
-                      <button
-                        type="submit"
-                        className={`${appStyles.button} ${appStyles.buttonPrimary}`}
-                      >
-                        Salvar alterações
-                      </button>
-                    </div>
-                  </form>
+                  <ActivityForm item={item} save={save} />
                 </div>
               </details>
             ))}

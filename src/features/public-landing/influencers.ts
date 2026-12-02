@@ -53,6 +53,10 @@ export const defaultInfluencers: readonly Influencer[] = [
 
 export const INFLUENCERS_SETTING_KEY = 'public_influencers';
 
+export function managedInfluencerPhoto(handle: string, fileId: string) {
+  return `/influenciadoras/${encodeURIComponent(handle)}?v=${encodeURIComponent(fileId)}`;
+}
+
 export function influencerByHandle(handle: string) {
   return defaultInfluencers.find((influencer) => influencer.handle === handle) ?? null;
 }

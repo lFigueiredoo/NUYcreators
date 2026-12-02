@@ -1,5 +1,4 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { periodKey, periodLabel } from '../../src/features/workspace/domain/ranking';
 import { startStack, type StackHandle } from '../support/stack.mjs';
 
 /**
@@ -155,7 +154,7 @@ test('saldo disponível e pontos de jornada são números diferentes', async ({ 
   await expect(page.getByRole('button', { name: 'Resgatar' })).toHaveCount(0);
 });
 
-test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ page }) => {
+test('ranking isola campanhas, ordena por pontos e preserva a privacidade', async ({ page }) => {
   await signIn(page, USERS.ana.email, USERS.ana.password);
   await openApp(page, '/app/ranking');
   const main = page.locator('main');
@@ -163,7 +162,10 @@ test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ pag
   await expect(main).toContainText('11º');
   await expect(main).toContainText('300 pontos ganhos');
   await expect(page.locator('h1')).toContainText('Ranking');
-  await expect(main).toContainText(periodLabel(periodKey(new Date())));
+  await expect(main.getByRole('link', { name: 'Campanha: Rotina NUY' })).toBeVisible();
+  await expect(main.getByRole('listitem').filter({ hasText: 'Carla Nunes' })).toContainText(
+    '0 pontos',
+  );
   // Empate divide posição (1, 2, 2, 4): duas linhas em 8º.
   await expect(main.locator('[class*="rankPosition"]', { hasText: '8º' })).toHaveCount(2);
   // Privacidade: nada de e-mail, telefone ou cidade na tela pública.
@@ -171,6 +173,9 @@ test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ pag
   expect(text).not.toContain('@');
   expect(text).not.toContain('São Paulo');
   expect(text).not.toContain('nuy.test');
+  await main.getByRole('link', { name: 'Campanha: Rotina anterior' }).click();
+  await expect(main).not.toContainText('300 pontos ganhos');
+  await expect(main).toContainText('3.900 pontos ganhos');
 });
 
 test('isolamento: cada sessão vê só os próprios dados', async ({ page }) => {

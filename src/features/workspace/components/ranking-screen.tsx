@@ -40,6 +40,7 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
   const entries = ranking.entries.state === 'ok' ? ranking.entries.items : [];
   const podium = entries.slice(0, 3);
   const classification = entries.slice(3);
+  const scored = entries.filter((entry) => entry.earnedPoints > 0).length;
 
   return (
     <>
@@ -118,8 +119,9 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
           </ol>
           {entries.length <= 3 ? (
             <p className={styles.footNote}>
-              Neste ciclo, {plural(entries.length, 'pessoa pontuou', 'pessoas pontuaram')} até
-              agora. A classificação cresce conforme a comunidade participa.
+              {scored > 0
+                ? `Nesta campanha, ${plural(scored, 'pessoa pontuou', 'pessoas pontuaram')} até agora.`
+                : 'As primeiras pontuações desta campanha ainda não foram registradas.'}
             </p>
           ) : null}
         </Block>

@@ -7,7 +7,9 @@ import { operationsConfigured } from '@/lib/appwrite/data';
 import { currentAccountApproval } from '@/features/accounts/services/creator';
 import { signedInRoute } from '@/features/auth/services/onboarding-gate';
 import { getEnvironment } from '@/lib/env/server';
-import { resendAction, logoutAction } from '@/features/auth/services/actions';
+import { logoutAction } from '@/features/auth/services/actions';
+import { VerificationResendForm } from '@/features/auth/components/auth-recovery-forms';
+import { CURRENT_TERMS_VERSION } from '@/features/legal/versions';
 import { AuthLayout } from '@/features/auth/components/auth-access-shell';
 import { AuthFormShell } from '@/features/auth/components/auth-form-shell';
 import { OnboardingForm } from '@/features/profiles/components/onboarding-form';
@@ -83,16 +85,7 @@ export default async function Onboarding({
               <Info size={16} aria-hidden="true" />
               Verifique seu e-mail antes de salvar o perfil.
             </p>
-            <form action={resendAction}>
-              <button type="submit" className={styles.ghost}>
-                Reenviar verificação
-              </button>
-            </form>
-            {params.verification === 'sent' && (
-              <p className={`${styles.message} ${styles.success}`} role="status" aria-live="polite">
-                Solicitação de envio concluída. Confira sua caixa de entrada.
-              </p>
-            )}
+            <VerificationResendForm />
           </div>
         )}
         {params.verification === 'verified' && user.emailVerification && (
@@ -105,6 +98,7 @@ export default async function Onboarding({
           name={user.name}
           enabled={
             user.emailVerification &&
+            getEnvironment().NUY_TERMS_VERSION === CURRENT_TERMS_VERSION &&
             (approval === 'active'
               ? getEnvironment().APPWRITE_FUNCTIONS_ENABLED === 'true'
               : operationsConfigured())

@@ -34,7 +34,7 @@ import {
   verificationSchema,
 } from '../schemas/auth';
 import { onboardingSchema } from '@/features/profiles/schemas/onboarding';
-import { CURRENT_LEGAL_CONSENT_VERSION, CURRENT_TERMS_VERSION } from '@/features/legal/versions';
+import { CURRENT_TERMS_VERSION } from '@/features/legal/versions';
 import { signedInRoute } from './onboarding-gate';
 import { failureMessage, refusalMessage } from './onboarding-refusal';
 import {
@@ -48,6 +48,21 @@ import {
 } from './action-token';
 
 export type FormState = { message: string; success?: boolean };
+
+function logSignupFailure(step: 'account' | 'session' | 'application' | 'email', error?: unknown) {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  // Appwrite pode incluir dados da conta no erro. Registre só a etapa e o status.
+  if (step === 'account' && code === 409) return;
+  console.error('[auth:signup] falha no cadastro', {
+    step,
+    code: typeof code === 'number' ? code : undefined,
+  });
+}
+
+function emailVerificationUrl() {
+  return new URL(VERIFICATION_TOKEN_PATH, getEnvironment().APP_URL).href;
+}
+
 async function allowedRequest() {
   try {
     const origin = (await headers()).get('origin');
@@ -110,12 +125,28 @@ export async function loginAction(_previous: FormState, form: FormData): Promise
   redirect(signedInRoute(profile, roles, approval));
 }
 export async function signupAction(_previous: FormState, form: FormData): Promise<FormState> {
-  if (!(await allowedRequest()) || !registrationConfigured() || !operationsConfigured())
+  if (!(await allowedRequest()))
+    return { message: 'Abra a página oficial de cadastro e tente novamente.' };
+  if (!registrationConfigured() || !operationsConfigured())
     return {
       message: 'O cadastro aguarda a conexão segura e a aprovação das políticas de participação.',
     };
   const parsed = signupSchema.safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { message: 'Preencha os campos e aceite os termos para continuar.' };
+  if (!parsed.success) {
+    const messages = {
+      name: 'Informe um nome com pelo menos 2 caracteres.',
+      email: 'Confira o endereço de e-mail.',
+      password: 'Use uma senha de 8 a 256 caracteres.',
+      terms: 'Confirme a declaração de idade e o aceite dos documentos para continuar.',
+    };
+    const field = parsed.error.issues[0]?.path[0];
+    return {
+      message:
+        typeof field === 'string' && Object.hasOwn(messages, field)
+          ? messages[field as keyof typeof messages]
+          : 'Confira os campos do cadastro.',
+    };
+  }
   try {
     await createAccount().create({
       userId: ID.unique(),
@@ -123,28 +154,39 @@ export async function signupAction(_previous: FormState, form: FormData): Promis
       password: parsed.data.password,
       name: parsed.data.name,
     });
-    const session = await saveSession(parsed.data.email, parsed.data.password);
-    const account = createAccount(session.secret);
-    await account.updatePrefs({
-      prefs: {
-        acceptedTermsVersion: CURRENT_LEGAL_CONSENT_VERSION,
-        termsConsentAt: new Date().toISOString(),
-      },
-    });
-    // O pedido é privado e nasce antes de liberar qualquer participação.
-    // O status nunca é derivado de preferências que a própria conta pode editar.
-    if (!(await ensureCurrentCreatorApplication()))
-      throw new Error('creator_application_unavailable');
-    await account.createVerification({
-      url: `${getEnvironment().APP_URL}/verificar-email`,
-    });
-  } catch {
+  } catch (error) {
+    logSignupFailure('account', error);
     return {
       message:
-        'Não foi possível concluir. Se já criou sua conta, entre para reenviar a verificação.',
+        'Não foi possível criar a conta agora. Se você já tem conta, entre ou recupere sua senha.',
     };
   }
-  redirect('/verificar-email');
+
+  let session;
+  try {
+    session = await saveSession(parsed.data.email, parsed.data.password);
+  } catch (error) {
+    logSignupFailure('session', error);
+    return { message: 'Sua conta foi criada. Entre com sua senha para continuar o cadastro.' };
+  }
+  try {
+    // O pedido é privado e nasce antes de liberar qualquer participação.
+    // O status nunca é derivado de preferências que a própria conta pode editar.
+    if (!(await ensureCurrentCreatorApplication())) logSignupFailure('application');
+  } catch (error) {
+    logSignupFailure('application', error);
+  }
+
+  // Se a solicitação privada falhou, o perfil retoma a gravação após novo
+  // aceite. A conta continua bloqueada para participação até aprovação.
+  let sent = true;
+  try {
+    await createAccount(session.secret).createVerification({ url: emailVerificationUrl() });
+  } catch (error) {
+    logSignupFailure('email', error);
+    sent = false;
+  }
+  redirect(sent ? VERIFICATION_TOKEN_PATH : `${VERIFICATION_TOKEN_PATH}?envio=pendente`);
 }
 export async function recoveryAction(_previous: FormState, form: FormData): Promise<FormState> {
   if (!(await allowedRequest()) || !authConfigured())
@@ -154,7 +196,7 @@ export async function recoveryAction(_previous: FormState, form: FormData): Prom
   try {
     await createAccount().createRecovery({
       email: parsed.data.email,
-      url: `${getEnvironment().APP_URL}/redefinir-senha`,
+      url: new URL(RESET_TOKEN_PATH, getEnvironment().APP_URL).href,
     });
   } catch {
     /* Uniform response prevents account enumeration. */
@@ -203,7 +245,11 @@ export async function verifyAction(_previous: FormState, _form: FormData): Promi
   const result = await verifyEmailToken(token);
   if (result.discardToken)
     store.delete({ name: VERIFICATION_TOKEN_COOKIE, path: VERIFICATION_TOKEN_PATH });
-  if (result.success) redirect('/onboarding?verification=verified');
+  if (result.success) {
+    const signedIn = await currentUser().catch(() => null);
+    if (signedIn?.$id === token?.userId) redirect('/onboarding?verification=verified');
+    return { success: true, message: result.message };
+  }
   return { message: result.message };
 }
 
@@ -226,18 +272,24 @@ async function verifyEmailToken(token: ActionToken | null): Promise<TokenAttempt
   }
   return { success: true, message: 'Email verificado.', discardToken: true };
 }
-export async function resendAction(): Promise<void> {
-  if (!(await allowedRequest()) || !authConfigured()) return;
+export async function resendAction(): Promise<FormState> {
+  if (!(await allowedRequest()) || !authConfigured())
+    return { message: 'O envio está indisponível agora. Tente novamente em instantes.' };
   const secret = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!secret) return;
+  if (!secret) return { message: 'Entre na sua conta para solicitar outro e-mail.' };
   try {
-    await createAccount(secret).createVerification({
-      url: `${getEnvironment().APP_URL}/verificar-email`,
-    });
-  } catch {
-    return;
+    const account = createAccount(secret);
+    const user = await account.get();
+    if (user.emailVerification)
+      return { success: true, message: 'Seu e-mail já está confirmado. Continue para o perfil.' };
+    await account.createVerification({ url: emailVerificationUrl() });
+  } catch (error) {
+    const code = (error as { code?: number }).code;
+    if (code === 401) return { message: 'Sua sessão expirou. Entre para solicitar outro e-mail.' };
+    if (code === 429) return { message: 'Aguarde alguns minutos antes de solicitar outro e-mail.' };
+    return { message: 'Não foi possível enviar o e-mail agora. Tente novamente em instantes.' };
   }
-  redirect('/onboarding?verification=sent');
+  return { success: true, message: 'Confira sua caixa de entrada e a pasta de spam.' };
 }
 export async function logoutAction(): Promise<void> {
   if (!(await allowedRequest())) return;
@@ -247,7 +299,8 @@ export async function logoutAction(): Promise<void> {
     try {
       await createAccount(secret).deleteSession({ sessionId: 'current' });
     } catch (error) {
-      if ((error as { code?: number }).code !== 401) throw error;
+      const code = (error as { code?: number }).code;
+      if (code !== 401) console.error('[auth:logout] sessão remota não revogada', { code });
     }
   }
   store.delete(SESSION_COOKIE);

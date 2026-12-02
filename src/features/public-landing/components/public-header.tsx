@@ -33,6 +33,7 @@ export function PublicHeader({
 }) {
   const [open, setOpen] = useState(false);
   const headerRef = useRef<HTMLElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
   const accountLinks = landingAccountLinks(authenticated);
   const navigation = landingNavigation.map(
     ([label, href]) => [label, anchorFor(href, rootAnchors)] as const,
@@ -77,7 +78,19 @@ export function PublicHeader({
   }, []);
 
   return (
-    <header className={styles.header} ref={headerRef}>
+    <header
+      className={styles.header}
+      ref={headerRef}
+      onBlur={(event) => {
+        if (open && !event.currentTarget.contains(event.relatedTarget)) setOpen(false);
+      }}
+      onKeyDown={(event) => {
+        if (!open || event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        menuButton.current?.focus({ preventScroll: true });
+        setOpen(false);
+      }}
+    >
       <div className={styles.headerPill}>
         {/* Progresso da página: 2px na base da pílula, dentro dela. Decorativo —
             o mesmo dado já está na posição da barra de rolagem. */}
@@ -118,6 +131,7 @@ export function PublicHeader({
             </Link>
           )}
           <button
+            ref={menuButton}
             type="button"
             className={styles.menuButton}
             aria-label={open ? 'Fechar menu' : 'Abrir menu'}

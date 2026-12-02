@@ -23,7 +23,9 @@ import {
   commandSaveReward,
 } from './console';
 import { discardUploaded, imageForForm, retireReplaced } from './media';
-import { removeInfluencerImage, saveInfluencerImage } from './influencers';
+import { changeInfluencerImage, readStoredInfluencers } from './influencers';
+import { influencerByHandle } from '@/features/public-landing/influencers';
+import { operationsConfigured } from '@/lib/appwrite/data';
 
 /**
  * Server Actions da administração.
@@ -195,24 +197,50 @@ export async function influencerImageAction(
   data: FormData,
 ): Promise<FormState> {
   if (!(await allowedRequest())) return { message: DENIED };
-  await requireStaff('manage-catalog');
+  const { user, roles } = await requireStaff('manage-catalog');
   const handle = field(data, 'handle');
-  const currentFileId = field(data, 'currentFileId');
   const remove = field(data, 'remove') === 'true';
-  if (!handle) return { message: 'Influencer não identificada. Recarregue a página.' };
+  if (!influencerByHandle(handle))
+    return { message: 'Influencer não identificada. Recarregue a página.' };
+  if (!operationsConfigured())
+    return { message: 'A edição de fotos está indisponível neste ambiente.' };
+  const file = fileField(data, 'image');
+  if (!remove && !file) return { message: 'Escolha uma foto para salvar.' };
+  let currentFileId: string;
+  try {
+    currentFileId =
+      (await readStoredInfluencers()).find((item) => item.handle === handle)?.fileId ?? '';
+  } catch {
+    return { message: 'Não foi possível consultar a foto atual. Tente novamente em instantes.' };
+  }
+  if (currentFileId !== field(data, 'currentFileId'))
+    return { message: 'Esta foto mudou. Recarregue a página antes de salvar.' };
   const image = await imageForForm({
-    file: fileField(data, 'image'),
+    file: remove ? null : file,
     keep: currentFileId,
     clear: remove,
   });
   if (!image.ok) return { message: image.message };
   let persisted = false;
   try {
-    if (image.fileId) await saveInfluencerImage(handle, image.fileId);
-    else await removeInfluencerImage(handle);
+    const result = await changeInfluencerImage(
+      { userId: user.$id, roles },
+      handle,
+      currentFileId,
+      image.fileId,
+    );
+    if (!result.ok)
+      return {
+        message:
+          result.failure.code === 'conflict'
+            ? 'Esta lista de fotos mudou. Recarregue a página antes de salvar.'
+            : 'Não foi possível confirmar a alteração da foto. Recarregue a página.',
+      };
     persisted = true;
+  } catch {
+    return { message: 'Não foi possível confirmar a alteração da foto. Recarregue a página.' };
   } finally {
-    if (!persisted) await discardUploaded(image.uploaded);
+    if (!persisted) await retireReplaced(image.uploaded, '');
   }
   await retireReplaced(image.replaced, image.fileId);
   revalidatePath('/admin/influencers');

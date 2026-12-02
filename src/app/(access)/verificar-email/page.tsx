@@ -1,7 +1,7 @@
 import { AuthLayout } from '@/features/auth/components/auth-access-shell';
 import { VerifyScreen } from '@/features/auth/components/auth-recovery-forms';
 import { parseActionToken, VERIFICATION_TOKEN_COOKIE } from '@/features/auth/services/action-token';
-import { authConfigured } from '@/lib/appwrite/server';
+import { authConfigured, SESSION_COOKIE } from '@/lib/appwrite/server';
 import { cookies } from 'next/headers';
 
 /**
@@ -16,11 +16,21 @@ export const metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function Verify() {
-  const token = parseActionToken((await cookies()).get(VERIFICATION_TOKEN_COOKIE)?.value);
+export default async function Verify({
+  searchParams,
+}: {
+  searchParams: Promise<{ envio?: string }>;
+}) {
+  const [store, params] = await Promise.all([cookies(), searchParams]);
+  const token = parseActionToken(store.get(VERIFICATION_TOKEN_COOKIE)?.value);
   return (
     <AuthLayout band="compact">
-      <VerifyScreen configured={authConfigured()} hasToken={Boolean(token)} />
+      <VerifyScreen
+        configured={authConfigured()}
+        hasToken={Boolean(token)}
+        hasSession={Boolean(store.get(SESSION_COOKIE)?.value)}
+        deliveryFailed={params.envio === 'pendente'}
+      />
     </AuthLayout>
   );
 }

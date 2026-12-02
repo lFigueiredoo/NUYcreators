@@ -252,8 +252,14 @@ export function OnboardingForm({ name, enabled }: { name: string; enabled: boole
         />
         <span>
           Declaro que tenho 18 anos ou mais e li e concordo com os{' '}
-          <Link href="/termos">Termos de Uso</Link> e a{' '}
-          <Link href="/privacidade">Política de Privacidade</Link> do NUY Creators.
+          <Link href="/termos" target="_blank" rel="noopener noreferrer">
+            Termos de Uso
+          </Link>{' '}
+          e a{' '}
+          <Link href="/privacidade" target="_blank" rel="noopener noreferrer">
+            Política de Privacidade
+          </Link>{' '}
+          do NUY Creators. Os links abrem em outra aba.
         </span>
       </label>
 

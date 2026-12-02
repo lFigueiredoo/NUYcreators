@@ -70,18 +70,21 @@ export async function loadRanking(
   selectedCampaignId?: string | null,
   now: Date = new Date(),
 ): Promise<RankingView> {
-  const campaigns = await listSession(secret, SCOPE, 'campaigns', (document) => ({
-    id: text(document.$id),
-    name: text(document.name),
-    startsAt: text(document.startsAt),
-    endsAt: text(document.endsAt),
-  }), {
-    queries: [
-      Query.equal('status', ['published', 'active']),
-      Query.orderDesc('startsAt'),
-    ],
-    limit: 100,
-  });
+  const campaigns = await listSession(
+    secret,
+    SCOPE,
+    'campaigns',
+    (document) => ({
+      id: text(document.$id),
+      name: text(document.name),
+      startsAt: text(document.startsAt),
+      endsAt: text(document.endsAt),
+    }),
+    {
+      queries: [Query.equal('status', ['published', 'active']), Query.orderDesc('startsAt')],
+      limit: 100,
+    },
+  );
   const options = campaigns.state === 'ok' ? campaigns.items : [];
   const campaign = options.find((item) => item.id === selectedCampaignId) ?? options[0] ?? null;
   const key = periodKey(now);
@@ -92,7 +95,7 @@ export async function loadRanking(
       periodKey: key,
       periodLabel: periodLabel(key),
       campaigns: [],
-      entries: loaded([]),
+      entries: campaigns.state === 'ok' ? loaded([]) : unavailable<RankingRow>(),
       own: null,
     };
   const entries = await listSession(secret, SCOPE, 'ranking_entries', mapEntry, {
@@ -128,17 +131,20 @@ export async function loadRanking(
     };
 
   const eligibleProfiles = profiles.items.filter(
-    (profile) => profile.userId && profile.displayName.trim() && !isTestAccount(profile.displayName),
+    (profile) =>
+      profile.userId && profile.displayName.trim() && !isTestAccount(profile.displayName),
   );
   const pointsByUser = new Map(entries.items.map((entry) => [entry.userId, entry]));
   const mergedEntries: RankingEntry[] = eligibleProfiles.map((profile) => {
     const entry = pointsByUser.get(profile.userId);
-    return entry ?? {
-      id: `zero:${profile.userId}`,
-      userId: profile.userId,
-      earnedPoints: 0,
-      lastEarnedAt: null,
-    };
+    return (
+      entry ?? {
+        id: `zero:${profile.userId}`,
+        userId: profile.userId,
+        earnedPoints: 0,
+        lastEarnedAt: null,
+      }
+    );
   });
   const ranked = rankEntries(mergedEntries);
   // `own` já está decidido aqui: depende só de `ranked`, não do nome público.
@@ -165,9 +171,7 @@ export async function loadRanking(
         isViewer: entry.userId === userId,
       })),
     ),
-    own: own
-      ? { position: own.position, earnedPoints: own.earnedPoints }
-      : await foraDaJanela,
+    own: own ? { position: own.position, earnedPoints: own.earnedPoints } : await foraDaJanela,
   };
 }
 

@@ -2,17 +2,11 @@ import { NextResponse } from 'next/server';
 import { getTableRow, databaseId, opsTables } from '@/lib/appwrite/data';
 import { mediaConfigured, readMediaFile } from '@/lib/appwrite/media';
 import { MEDIA_ID_PATTERN } from '@/features/workspace/domain/media';
-import {
-  defaultInfluencers,
-  INFLUENCERS_SETTING_KEY,
-} from '@/features/public-landing/influencers';
+import { defaultInfluencers, INFLUENCERS_SETTING_KEY } from '@/features/public-landing/influencers';
 
 export const dynamic = 'force-dynamic';
 
-export async function GET(
-  _request: Request,
-  { params }: { params: Promise<{ handle: string }> },
-) {
+export async function GET(request: Request, { params }: { params: Promise<{ handle: string }> }) {
   const { handle } = await params;
   if (!defaultInfluencers.some((influencer) => influencer.handle === handle))
     return new NextResponse(null, { status: 404 });
@@ -35,16 +29,17 @@ export async function GET(
         stored = [];
       }
     }
-    const item = Array.isArray(stored)
-      ? stored.find((entry) => entry?.handle === handle)
-      : null;
+    const item = Array.isArray(stored) ? stored.find((entry) => entry?.handle === handle) : null;
     fileId = typeof item?.fileId === 'string' ? item.fileId : '';
   } catch (error) {
     if ((error as { code?: number }).code !== 404) throw error;
   }
-  if (!MEDIA_ID_PATTERN.test(fileId)) return new NextResponse(null, { status: 404 });
+  const version = new URL(request.url).searchParams.get('v');
+  if (!MEDIA_ID_PATTERN.test(fileId) || (version !== null && version !== fileId))
+    return new NextResponse(null, { status: 404 });
   const file = await readMediaFile(fileId);
-  if (!file) return new NextResponse(null, { status: 404 });
+  if (!file || !['image/jpeg', 'image/png', 'image/webp'].includes(file.contentType))
+    return new NextResponse(null, { status: 404 });
   return new NextResponse(file.bytes, {
     headers: {
       'Content-Type': file.contentType,
