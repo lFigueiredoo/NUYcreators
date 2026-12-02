@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { CURRENT_LEGAL_CONSENT_VERSION } from '../../src/features/legal/versions';
 import {
@@ -5,12 +6,15 @@ import {
   loadCreatorApplications,
   reviewCreatorApplication,
 } from '../../src/features/accounts/core/approval';
+import { resubmitCreatorApplication } from '../../src/features/accounts/core/onboarding';
 import {
   accountApprovalStatus,
   approvalKey,
   approvalRowId,
+  isApplicationRevision,
   parseApprovalRecord,
 } from '../../src/features/accounts/domain/approval';
+import type { OnboardingInput } from '../../src/features/profiles/schemas/onboarding';
 import type { CoreContext } from '../../src/features/workspace/core/context';
 
 type Row = Record<string, unknown> & { $id: string };
@@ -84,6 +88,11 @@ function memory(seed: Record<string, Row[]> = {}) {
       };
       target.set(params.rowId, row);
       return row;
+    },
+    deleteRow: async ({ tableId, rowId, transactionId }: Params) => {
+      if (!table(tableId, transactionId).delete(rowId))
+        throw Object.assign(new Error('not found'), { code: 404 });
+      return {};
     },
     listRows: async ({
       tableId,
@@ -169,6 +178,20 @@ const context = (
   now: new Date('2026-11-06T13:00:00.000Z'),
   correlationId: 'account-approval-test',
 });
+
+const corrections: OnboardingInput = {
+  name: 'Ana Criadora',
+  city: 'Pedras de Fogo',
+  state: 'PB',
+  phone: '83000000000',
+  birthDate: '2000-01-01',
+  niche: 'beleza',
+  creatorType: 'ugc',
+  instagram: 'https://www.instagram.com/ana-corrigido/',
+  tiktok: '',
+  youtube: '',
+  terms: 'on',
+};
 
 describe('solicitação de cadastro', () => {
   it('cria pending_review para a identidade da sessão e guarda metadados privados', async () => {
@@ -366,6 +389,185 @@ describe('decisão administrativa de cadastro', () => {
     expect(db.rows('platform_settings')).toHaveLength(0);
     expect(db.rows('audit_logs')).toHaveLength(0);
     expect(db.rows('outbox_events')).toHaveLength(0);
+  });
+});
+
+describe('reenvio de cadastro recusado', () => {
+  const resubmit = {
+    profile: corrections,
+    expectedRevision: null,
+    email: request.email,
+  };
+  const reject = {
+    userId: USER,
+    panelUrl,
+    decision: 'reject' as const,
+    reason: 'Corrija os links sociais.',
+    expectedStatus: 'pending_review' as const,
+  };
+
+  it('atualiza os dados na mesma conta e impede decisões de versões anteriores', async () => {
+    const socialId = createHash('sha256').update(`${USER}:tiktok`).digest('hex').slice(0, 36);
+    const db = memory({
+      users: [user()],
+      profiles: [profile()],
+      platform_settings: [application()],
+      social_accounts: [
+        {
+          $id: socialId,
+          userId: USER,
+          platform: 'tiktok',
+          canonicalUrl: 'https://tiktok.com/@ana',
+        },
+      ],
+    });
+    const creator = context(db);
+    const admin = context(db, ['admin'], 'admin-1');
+    expect(await reviewCreatorApplication(admin, reject)).toMatchObject({ ok: true });
+    expect(await resubmitCreatorApplication(creator, resubmit)).toMatchObject({
+      ok: true,
+      value: { status: 'pending_review', userId: USER },
+    });
+    expect(db.rows('users')).toMatchObject([{ authUserId: USER, status: 'pending_review' }]);
+    expect(db.row('users', USER)?.consentAt).toBe(request.consentAt);
+    expect(db.rows('profiles')).toMatchObject([
+      { userId: USER, name: corrections.name, city: corrections.city, publicProfile: false },
+    ]);
+    expect(db.rows('social_accounts')).toMatchObject([
+      { userId: USER, platform: 'instagram', canonicalUrl: corrections.instagram },
+    ]);
+    const applicationRow = db.row('platform_settings', approvalRowId(USER));
+    const current = parseApprovalRecord(applicationRow, USER);
+    const revision = current?.revision;
+    expect(isApplicationRevision(revision)).toBe(true);
+    if (!revision) throw new Error('Revisão ausente');
+    expect(applicationRow?.$permissions).toEqual([`read("user:${USER}")`]);
+    expect(current).toMatchObject({
+      userId: USER,
+      name: corrections.name,
+      status: 'pending_review',
+      requestedAt: creator.now.toISOString(),
+      reviewedAt: null,
+      reviewedBy: null,
+      reason: null,
+    });
+    const pending = await loadCreatorApplications(admin, { status: 'pending_review' });
+    expect(pending).toMatchObject({
+      ok: true,
+      value: {
+        items: [
+          { userId: USER, revision, name: corrections.name, socials: [{ platform: 'instagram' }] },
+        ],
+      },
+    });
+    expect(await loadCreatorApplications(admin, { status: 'rejected' })).toMatchObject({
+      ok: true,
+      value: { items: [] },
+    });
+    expect(await reviewCreatorApplication(admin, { ...reject, decision: 'approve' })).toMatchObject(
+      {
+        ok: false,
+        failure: { code: 'conflict' },
+      },
+    );
+    expect(
+      await reviewCreatorApplication(admin, { ...reject, expectedRevision: revision }),
+    ).toMatchObject({
+      ok: true,
+      value: { status: 'rejected' },
+    });
+    expect(db.rows('outbox_events')).toMatchObject([
+      {
+        eventKey: `creator.application_rejected:${USER}`,
+        payloadJson: JSON.stringify({ userId: USER }),
+      },
+      {
+        eventKey: `creator.application_rejected:${USER}:${revision}`,
+        payloadJson: JSON.stringify({ userId: USER, revision }),
+      },
+    ]);
+    expect(await resubmitCreatorApplication(creator, resubmit)).toMatchObject({
+      ok: false,
+      failure: { code: 'conflict' },
+    });
+    expect(db.row('users', USER)?.status).toBe('rejected');
+    expect(
+      await resubmitCreatorApplication(creator, { ...resubmit, expectedRevision: revision }),
+    ).toMatchObject({
+      ok: true,
+      value: { status: 'pending_review' },
+    });
+    const latest = parseApprovalRecord(
+      db.row('platform_settings', approvalRowId(USER)),
+      USER,
+    )?.revision;
+    expect(latest).not.toBe(revision);
+    expect(
+      await reviewCreatorApplication(admin, {
+        ...reject,
+        decision: 'approve',
+        expectedRevision: revision,
+      }),
+    ).toMatchObject({
+      ok: false,
+      failure: { code: 'conflict' },
+    });
+    expect(db.row('users', USER)?.status).toBe('pending_review');
+    expect(
+      await reviewCreatorApplication(admin, {
+        ...reject,
+        decision: 'approve',
+        expectedRevision: latest,
+      }),
+    ).toMatchObject({
+      ok: true,
+      value: { status: 'active' },
+    });
+    expect(db.rows('audit_logs').map((row) => row.action)).toEqual([
+      'creator.application_rejected',
+      'creator.application_resubmitted',
+      'creator.application_rejected',
+      'creator.application_resubmitted',
+      'creator.application_approved',
+    ]);
+  });
+
+  it('preserva a recusa e o perfil anterior quando o commit perde o conflito', async () => {
+    const db = memory({
+      users: [user('rejected')],
+      profiles: [profile()],
+      platform_settings: [application(USER, 'rejected')],
+    });
+    db.failCommit();
+    expect(await resubmitCreatorApplication(context(db), resubmit)).toMatchObject({
+      ok: false,
+      failure: { code: 'conflict' },
+    });
+    expect(db.row('users', USER)?.status).toBe('rejected');
+    expect(db.row('profiles', USER)).toEqual(profile());
+    expect(db.row('platform_settings', approvalRowId(USER))).toEqual(application(USER, 'rejected'));
+    expect(db.rows('social_accounts')).toHaveLength(0);
+    expect(db.rows('audit_logs')).toHaveLength(0);
+  });
+
+  it('aceita a correção após recusa sem perfil e exige a identidade proprietária', async () => {
+    const db = memory({
+      users: [user('rejected')],
+      platform_settings: [application(USER, 'rejected')],
+    });
+    expect(await resubmitCreatorApplication(context(db, ['admin']), resubmit)).toMatchObject({
+      ok: false,
+      failure: { code: 'forbidden' },
+    });
+    expect(
+      await resubmitCreatorApplication(context(db, [], 'another-user'), resubmit),
+    ).toMatchObject({
+      ok: false,
+      failure: { code: 'not_found' },
+    });
+    expect(db.rows('profiles')).toHaveLength(0);
+    expect(await resubmitCreatorApplication(context(db), resubmit)).toMatchObject({ ok: true });
+    expect(db.rows('profiles')).toMatchObject([{ userId: USER, name: corrections.name }]);
   });
 });
 

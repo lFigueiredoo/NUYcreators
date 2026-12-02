@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { ArrowRight, CircleAlert, CircleCheck, Info, LoaderCircle } from 'lucide-react';
 import { onboardingAction } from '@/features/auth/services/actions';
 import { latestEligibleBirthDate } from '../domain/age';
-import { brazilianStates } from '../schemas/onboarding';
+import { brazilianStates, type OnboardingDraft } from '../schemas/onboarding';
 import styles from '@/features/auth/components/auth-access.module.css';
 
 /**
@@ -19,7 +19,15 @@ import styles from '@/features/auth/components/auth-access.module.css';
  */
 const ESSENCIAIS = ['name', 'phone', 'city', 'state', 'birthDate', 'terms'] as const;
 
-export function OnboardingForm({ name, enabled }: { name: string; enabled: boolean }) {
+export function OnboardingForm({
+  name,
+  enabled,
+  correction,
+}: {
+  name: string;
+  enabled: boolean;
+  correction?: { draft: OnboardingDraft; revision: string | null };
+}) {
   const [state, action, pending] = useActionState(onboardingAction, { message: '' });
   const [values, setValues] = useState({
     name,
@@ -32,6 +40,7 @@ export function OnboardingForm({ name, enabled }: { name: string; enabled: boole
     instagram: '',
     tiktok: '',
     youtube: '',
+    ...correction?.draft,
     terms: false,
   });
   function set<K extends keyof typeof values>(field: K, value: (typeof values)[K]) {
@@ -54,6 +63,9 @@ export function OnboardingForm({ name, enabled }: { name: string; enabled: boole
 
   return (
     <form action={action} className={styles.form}>
+      {correction ? (
+        <input type="hidden" name="applicationRevision" value={correction.revision ?? ''} />
+      ) : null}
       {!enabled && (
         <p className={styles.notice} role="status">
           <Info size={16} aria-hidden="true" />
@@ -267,11 +279,11 @@ export function OnboardingForm({ name, enabled }: { name: string; enabled: boole
         {pending ? (
           <>
             <LoaderCircle className={styles.spin} size={18} aria-hidden="true" />
-            Salvando…
+            {correction ? 'Reenviando…' : 'Salvando…'}
           </>
         ) : (
           <>
-            Salvar meu perfil
+            {correction ? 'Reenviar para análise' : 'Salvar meu perfil'}
             <ArrowRight size={17} aria-hidden="true" className={styles.arrow} />
           </>
         )}

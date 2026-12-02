@@ -71,4 +71,5 @@ export const onboardingSchema = z.object({
   terms: z.literal('on'),
 });
 export type OnboardingInput = z.infer<typeof onboardingSchema>;
+export type OnboardingDraft = Partial<Record<Exclude<keyof OnboardingInput, 'terms'>, string>>;
 export const brazilianStates = states;

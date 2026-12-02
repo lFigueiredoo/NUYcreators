@@ -11,13 +11,15 @@ test.afterAll(async () => {
   await stack?.close();
 });
 
-test('retoma o cadastro, preserva o perfil e libera o painel automaticamente após a aprovação', async ({
+test('preserva o cadastro, permite a correção após uma recusa e só libera o painel com aprovação', async ({
   page,
   browser,
 }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   const email = 'cadastro-local@nuy.test';
   const name = 'Creator Cadastro Local';
+  const rejectionReason = 'Atualize a cidade e o link do seu perfil.';
+  const correctedInstagram = 'https://www.instagram.com/cadastro-nuy-corrigido/';
 
   await page.goto(`${stack.origin}/cadastro`);
   await page.getByLabel('Nome', { exact: true }).fill(name);
@@ -92,9 +94,8 @@ test('retoma o cadastro, preserva o perfil e libera o painel automaticamente ap�
   await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
   await page.goto(`${stack.origin}/app`);
   await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
-  await expect(
-    page.getByRole('heading', { name: 'Seu cadastro está em análise.', exact: true }),
-  ).toBeVisible();
+  const pending = page.getByRole('heading', { name: 'Seu cadastro está em análise.', exact: true });
+  await expect(pending).toBeVisible();
 
   const adminContext = await browser.newContext({ ignoreHTTPSErrors: true });
   try {
@@ -105,7 +106,52 @@ test('retoma o cadastro, preserva o perfil e libera o painel automaticamente ap�
     await admin.getByRole('button', { name: 'Entrar', exact: true }).click();
     await expect(admin).toHaveURL(/\/admin$/);
     await admin.goto(`${stack.origin}/admin/aprovacoes`);
-    const application = admin.getByRole('article', { name: `Cadastro de ${name}` });
+    const application = admin.getByRole('article', { name: `Cadastro de ${name}`, exact: true });
+    await application.getByRole('radio', { name: 'Recusar cadastro', exact: true }).check();
+    await application.getByLabel('Motivo da recusa', { exact: true }).fill(rejectionReason);
+    await application.getByRole('button', { name: 'Confirmar recusa', exact: true }).click();
+    await expect(admin.getByText('Cadastro recusado.', { exact: false })).toBeVisible();
+    await expect(application).toHaveCount(0);
+
+    await page.bringToFront();
+    await expect(
+      page.getByRole('heading', { name: 'Cadastro não aprovado.', exact: true }),
+    ).toBeVisible();
+    await expect(page.getByText(rejectionReason, { exact: true })).toBeVisible();
+    await page.getByRole('link', { name: 'Corrigir cadastro', exact: true }).click();
+    await expect(page).toHaveURL(/\/onboarding\?corrigir=1$/);
+    await expect(page.getByText(rejectionReason, { exact: true })).toBeVisible();
+    await expect(page.getByLabel('Nome', { exact: true })).toHaveValue(name);
+    await expect(page.getByLabel('Telefone', { exact: true })).toHaveValue('(83) 99999-0000');
+    await expect(page.getByLabel('Cidade', { exact: true })).toHaveValue('Pedras de Fogo');
+    await expect(page.getByLabel('UF', { exact: true })).toHaveValue('PB');
+    await expect(page.getByLabel('Data de nascimento')).toHaveValue('2000-01-01');
+    await expect(page.getByLabel('Seu universo')).toHaveValue('beleza');
+    await expect(page.getByLabel('Instagram')).toHaveValue(
+      'https://www.instagram.com/cadastro-nuy/',
+    );
+
+    await page.getByLabel('Cidade', { exact: true }).fill('João Pessoa');
+    await page.getByLabel('Instagram').fill(correctedInstagram);
+    await page.getByRole('checkbox').check();
+    await page.getByRole('button', { name: 'Reenviar para análise', exact: true }).click();
+    await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
+    await expect(pending).toBeVisible();
+    await expect(page.getByText(rejectionReason, { exact: true })).toHaveCount(0);
+    expect(stack.stub.dataset.users.filter((user) => user.email === email)).toHaveLength(1);
+
+    await page.goto(`${stack.origin}/app/perfil`);
+    await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
+    await expect(pending).toBeVisible();
+
+    await admin.goto(`${stack.origin}/admin/aprovacoes?status=pending_review`);
+    await expect(application.getByText(/^Reenviado em /)).toBeVisible();
+    await expect(application.getByText('Aguardando análise', { exact: true })).toBeVisible();
+    await expect(application.getByText('João Pessoa / PB', { exact: true })).toBeVisible();
+    await expect(application.getByRole('link', { name: 'Abrir perfil' })).toHaveAttribute(
+      'href',
+      correctedInstagram,
+    );
     await application.getByRole('radio', { name: 'Aprovar conta' }).check();
     await application.getByRole('button', { name: 'Confirmar aprovação' }).click();
     await expect(admin.getByText('Conta aprovada.', { exact: false })).toBeVisible();

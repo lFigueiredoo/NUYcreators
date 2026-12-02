@@ -2,6 +2,7 @@
 import { ID, Functions } from 'node-appwrite';
 import { randomUUID } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
+import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
   authConfigured,
@@ -21,8 +22,10 @@ import {
 } from '@/features/accounts/services/creator';
 import {
   CreatorOnboardingError,
+  resubmitCreatorApplication,
   savePendingCreatorProfile,
 } from '@/features/accounts/core/onboarding';
+import { isApplicationRevision } from '@/features/accounts/domain/approval';
 import { isAtLeastAge } from '@/features/profiles/domain/age';
 import { sessionRoles } from '@/lib/security/authorization';
 import type { AdminRole } from '@/lib/security/permissions';
@@ -311,6 +314,10 @@ export async function onboardingAction(_previous: FormState, form: FormData): Pr
   const env = getEnvironment();
   const parsed = onboardingSchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { message: parsed.error.issues[0]?.message ?? 'Confira os dados.' };
+  const revisionField = form.get('applicationRevision');
+  const correcting = revisionField !== null;
+  if (correcting && revisionField !== '' && !isApplicationRevision(revisionField))
+    return { message: 'Atualize a página para carregar a versão atual do seu cadastro.' };
   if (env.NUY_TERMS_VERSION !== CURRENT_TERMS_VERSION || !env.NUY_MINIMUM_AGE)
     return {
       message: 'O salvamento do perfil aguarda a configuração das políticas de participação.',
@@ -325,19 +332,47 @@ export async function onboardingAction(_previous: FormState, form: FormData): Pr
     const secret = (await cookies()).get(SESSION_COOKIE)!.value;
     if ((await sessionRoles(secret, user.$id)).length)
       return { message: 'Use a área administrativa para gerenciar sua conta.' };
-    if ((await readOwnProfile(secret, user.$id))?.onboardingCompletedAt)
+    if (!correcting && (await readOwnProfile(secret, user.$id))?.onboardingCompletedAt)
       return {
         message: 'Seu perfil já está completo. Para alterá-lo, acesse Meu perfil no painel.',
       };
     let approval = await currentAccountApproval(secret, user.$id);
-    if (approval === 'missing') {
+    if (!correcting && approval === 'missing') {
       if (!(await ensureCurrentCreatorApplication()))
         return {
           message: 'Não foi possível registrar sua solicitação. Tente novamente em instantes.',
         };
       approval = await currentAccountApproval(secret, user.$id);
     }
-    if (approval === 'pending_review') {
+    if (correcting) {
+      if (approval !== 'rejected')
+        return { message: 'Seu cadastro mudou. Volte à situação do cadastro para conferir.' };
+      if (!operationsConfigured())
+        return { message: 'O reenvio do cadastro ainda não está disponível.' };
+      const result = await resubmitCreatorApplication(
+        {
+          tables: opsTables(),
+          databaseId: databaseId(),
+          actor: { userId: user.$id, roles: [] },
+          now: new Date(),
+          correlationId: randomUUID(),
+        },
+        {
+          profile: parsed.data,
+          expectedRevision: typeof revisionField === 'string' ? revisionField || null : null,
+          email: user.email,
+        },
+      );
+      if (!result.ok)
+        return {
+          message:
+            result.failure.code === 'conflict'
+              ? 'Seu cadastro mudou durante o envio. Volte à situação do cadastro para conferir.'
+              : 'Não foi possível reenviar o cadastro. Confira seus dados e tente novamente.',
+        };
+      revalidatePath('/admin/aprovacoes');
+      destination = '/aguardando-aprovacao';
+    } else if (approval === 'pending_review') {
       if (!operationsConfigured())
         return { message: 'O envio do cadastro para análise ainda não está disponível.' };
       await savePendingCreatorProfile(

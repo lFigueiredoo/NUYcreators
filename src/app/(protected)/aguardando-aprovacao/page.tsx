@@ -1,4 +1,5 @@
 import { cookies } from 'next/headers';
+import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { Clock3, ShieldCheck, CircleAlert } from 'lucide-react';
 import { AuthLayout } from '@/features/auth/components/auth-access-shell';
@@ -39,6 +40,7 @@ export default async function AwaitingApproval() {
   const application = await ownCreatorApplication(secret, user.$id);
   const rejected = status === 'rejected';
   const unavailable = status === 'unavailable' || status === 'missing' || profileUnavailable;
+  const canCorrect = !unavailable && rejected && application?.status === 'rejected';
   const Icon = unavailable || rejected ? CircleAlert : Clock3;
 
   return (
@@ -55,7 +57,9 @@ export default async function AwaitingApproval() {
           unavailable
             ? 'Tente consultar novamente em instantes. Se precisar, fale com a equipe NUY.'
             : rejected
-              ? 'A equipe NUY analisou sua solicitação. Confira a orientação abaixo antes de entrar em contato.'
+              ? canCorrect
+                ? 'Confira o motivo da recusa, corrija seus dados e envie o cadastro novamente.'
+                : 'Confira a orientação da equipe NUY sobre o seu cadastro.'
               : 'Recebemos seu perfil. Assim que a equipe NUY aprovar o cadastro, o painel será aberto automaticamente.'
         }
       >
@@ -83,9 +87,15 @@ export default async function AwaitingApproval() {
           </p>
         ) : null}
         <div className={approvalStyles.actions}>
-          <a href="/aguardando-aprovacao" className={styles.submit}>
-            Consultar situação
-          </a>
+          {canCorrect ? (
+            <Link href="/onboarding?corrigir=1" className={styles.submit}>
+              Corrigir cadastro
+            </Link>
+          ) : (
+            <a href="/aguardando-aprovacao" className={styles.submit}>
+              Consultar situação
+            </a>
+          )}
           <a href="mailto:mundonuy@gmail.com" className={approvalStyles.support}>
             Falar com a equipe NUY
           </a>

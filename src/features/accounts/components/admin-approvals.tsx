@@ -130,7 +130,10 @@ function ApplicationCard({ application }: { application: CreatorApplication }) {
         <div className={styles.identity}>
           <h2>{profile?.name || application.name || 'Nome não informado'}</h2>
           <p>{application.email || 'E-mail não informado'}</p>
-          <p className={styles.requested}>Solicitação em {stampIn(application.requestedAt)}</p>
+          <p className={styles.requested}>
+            {application.revision ? 'Reenviado em' : 'Solicitação em'}{' '}
+            {stampIn(application.requestedAt)}
+          </p>
         </div>
         <span className={`${styles.status} ${view.className}`}>
           <Icon size={15} aria-hidden="true" />
@@ -212,8 +215,10 @@ function ApplicationCard({ application }: { application: CreatorApplication }) {
               titularidade das redes sociais.
             </p>
             <ApprovalReviewForm
+              key={`${application.status}:${application.revision ?? ''}`}
               userId={application.userId}
               status={application.status}
+              revision={application.revision}
               onboarded={onboarded}
             />
           </aside>

@@ -7,6 +7,7 @@ import { Functions } from 'node-appwrite';
 import { SESSION_COOKIE, sessionClient } from '@/lib/appwrite/server';
 import { getEnvironment } from '@/lib/env/server';
 import { reviewCreatorApplication } from '../core/approval';
+import { isApplicationRevision } from '../domain/approval';
 import { approvalAdministrationContext } from './admin';
 
 export type ApprovalReviewState = { message: string; success?: boolean };
@@ -30,10 +31,12 @@ export async function reviewCreatorApplicationAction(
   const userId = field(data, 'userId');
   const decision = field(data, 'decision');
   const expectedStatus = field(data, 'expectedStatus');
+  const expectedRevision = field(data, 'expectedRevision') || null;
   const reason = field(data, 'reason');
   if (
     !userId ||
     userId.length > 36 ||
+    (expectedRevision !== null && !isApplicationRevision(expectedRevision)) ||
     !['approve', 'reject'].includes(decision) ||
     !['pending_review', 'rejected'].includes(expectedStatus)
   )
@@ -46,6 +49,7 @@ export async function reviewCreatorApplicationAction(
       userId,
       decision: decision as 'approve' | 'reject',
       expectedStatus: expectedStatus as 'pending_review' | 'rejected',
+      expectedRevision,
       reason,
       panelUrl: new URL('/app', env.APP_URL).href,
     });

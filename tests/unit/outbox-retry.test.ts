@@ -218,6 +218,21 @@ describe('e-mail de recusa no outbox', () => {
     public: false,
     valueJson: JSON.stringify(metadata),
   };
+  const firstRevision = '05a9696b-3996-4543-9623-41a7345d851a';
+  const currentRevision = 'd3530148-2855-4463-ad8a-2d942513daec';
+  const revisedRecord = {
+    ...record,
+    valueJson: JSON.stringify({ ...metadata, revision: currentRevision }),
+  };
+
+  function revisedEvent(revision: string) {
+    return event({
+      ...pending,
+      $id: revision,
+      eventKey: `creator.application_rejected:${userId}:${revision}`,
+      payloadJson: JSON.stringify({ userId, revision }),
+    });
+  }
 
   it('usa o motivo privado atual e reagenda falhas de envio sem copiar o motivo', async () => {
     const db = memoryTables([pending], false, [account], [record]);
@@ -250,6 +265,11 @@ describe('e-mail de recusa no outbox', () => {
       users: [{ ...account, status: 'active' }],
       settings: [record],
     },
+    {
+      title: 'a conta reenviou a solicitação e aguarda uma decisão',
+      users: [{ ...account, status: 'pending_review' }],
+      settings: [revisedRecord],
+    },
     { title: 'a conta já foi removida', users: [], settings: [record] },
     { title: 'os metadados já foram removidos', users: [account], settings: [] },
   ])('ignora o evento se $title', async ({ users, settings }) => {
@@ -258,6 +278,41 @@ describe('e-mail de recusa no outbox', () => {
 
     const result = await processOutbox(context(db.api), { sendRejectionEmail });
     expect(result.ok && result.value).toMatchObject({ processed: 0, skipped: 1, failed: 0 });
+    expect(sendRejectionEmail).not.toHaveBeenCalled();
+  });
+
+  it('envia somente a recusa da revisão atual quando há avisos antigos na fila', async () => {
+    const earlier = revisedEvent(firstRevision);
+    const latest = revisedEvent(currentRevision);
+    const db = memoryTables([pending, earlier, latest], false, [account], [revisedRecord]);
+    const sendRejectionEmail = vi.fn(async () => {});
+
+    const result = await processOutbox(context(db.api), { sendRejectionEmail });
+    expect(result.ok && result.value).toMatchObject({ processed: 1, skipped: 2, failed: 0 });
+    expect(sendRejectionEmail).toHaveBeenCalledExactlyOnceWith({
+      eventKey: latest.eventKey,
+      userId,
+      reason,
+    });
+    for (const notice of [pending, earlier, latest]) {
+      expect(db.row('outbox_events', notice.$id)).toMatchObject({
+        status: 'processed',
+        attempts: 0,
+      });
+    }
+  });
+
+  it('rejeita uma revisão inválida ou que difere da chave do evento', async () => {
+    const invalid = revisedEvent('revisao-invalida');
+    const mismatched = {
+      ...pending,
+      payloadJson: JSON.stringify({ userId, revision: currentRevision }),
+    };
+    const db = memoryTables([invalid, mismatched], false, [account], [revisedRecord]);
+    const sendRejectionEmail = vi.fn(async () => {});
+
+    const result = await processOutbox(context(db.api), { sendRejectionEmail });
+    expect(result.ok && result.value).toMatchObject({ processed: 0, skipped: 0, failed: 2 });
     expect(sendRejectionEmail).not.toHaveBeenCalled();
   });
 

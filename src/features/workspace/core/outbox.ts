@@ -5,7 +5,11 @@ import {
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
-import { approvalRowId, parseApprovalRecord } from '../../accounts/domain/approval';
+import {
+  approvalRowId,
+  isApplicationRevision,
+  parseApprovalRecord,
+} from '../../accounts/domain/approval';
 import { done, failure, type CoreContext, type CoreResult } from './context';
 import { deliverNotification } from './notify';
 
@@ -148,15 +152,22 @@ export async function processOutbox(
     }
     try {
       if (approvalEmail || rejectionEmail) {
+        const revision = rejectionEmail ? payload.revision : undefined;
+        if (revision !== undefined && !isApplicationRevision(revision))
+          throw new Error('rejection_email_invalid_revision');
+        const expectedKey = revision ? `${type}:${userId}:${revision}` : `${type}:${userId}`;
         if (
           !/^[a-zA-Z0-9._-]{1,36}$/.test(userId) ||
           event.aggregateId !== userId ||
-          eventKey !== `${type}:${userId}`
+          eventKey !== expectedKey
         ) {
           throw new Error('application_email_invalid_event');
         }
         const current = await hasAccountStatus(ctx, userId, approvalEmail ? 'active' : 'rejected');
-        const reason = current && rejectionEmail ? await currentRejectionReason(ctx, userId) : null;
+        const reason =
+          current && rejectionEmail
+            ? await currentRejectionReason(ctx, userId, revision ?? null)
+            : null;
         if (!current || (rejectionEmail && reason === null)) {
           await settle(ctx, id, 'processed', attempts);
           skipped += 1;
@@ -214,7 +225,11 @@ async function hasAccountStatus(
   }
 }
 
-async function currentRejectionReason(ctx: CoreContext, userId: string): Promise<string | null> {
+async function currentRejectionReason(
+  ctx: CoreContext,
+  userId: string,
+  revision: string | null,
+): Promise<string | null> {
   let row: Row;
   try {
     row = await getTableRow(ctx.tables, {
@@ -228,7 +243,7 @@ async function currentRejectionReason(ctx: CoreContext, userId: string): Promise
   }
   const application = parseApprovalRecord(row, userId);
   if (!application) throw new Error('rejection_email_invalid_record');
-  if (application.status !== 'rejected') return null;
+  if (application.status !== 'rejected' || application.revision !== revision) return null;
   const reason = application.reason?.trim() ?? '';
   if (reason.length < 3 || reason.length > 2000) throw new Error('rejection_email_invalid_reason');
   return reason;

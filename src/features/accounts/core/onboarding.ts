@@ -1,9 +1,17 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isAbsent, isConflict } from '../../../lib/appwrite/data/contract';
 import { ownerReadPermissions } from '../../../lib/security/permissions';
 import { CURRENT_LEGAL_CONSENT_VERSION } from '../../legal/versions';
 import type { OnboardingInput } from '../../profiles/schemas/onboarding';
-import { done, type CoreContext } from '../../workspace/core/context';
+import { done, failure, type CoreContext, type CoreResult } from '../../workspace/core/context';
+import { recordAudit } from '../../workspace/core/record';
 import { inTransaction } from '../../workspace/core/transaction';
+import {
+  approvalMetadata,
+  approvalRowId,
+  isApplicationRevision,
+  parseApprovalRecord,
+} from '../domain/approval';
 
 export class CreatorOnboardingError extends Error {
   constructor(
@@ -35,6 +43,103 @@ export async function savePendingCreatorProfile(
     throw new CreatorOnboardingError(
       result.failure.code === 'conflict' ? 'application_changed' : 'profile_unavailable',
     );
+}
+
+function creatorConsent(account: Record<string, unknown>, now: Date) {
+  return {
+    acceptedTermsVersion: CURRENT_LEGAL_CONSENT_VERSION,
+    consentAt:
+      account.acceptedTermsVersion === CURRENT_LEGAL_CONSENT_VERSION &&
+      typeof account.consentAt === 'string'
+        ? account.consentAt
+        : now.toISOString(),
+  };
+}
+
+/** Persiste as correções e devolve à fila a solicitação da própria conta recusada. */
+export async function resubmitCreatorApplication(
+  ctx: CoreContext,
+  input: { profile: OnboardingInput; expectedRevision: string | null; email: string },
+): Promise<CoreResult<{ userId: string; status: 'pending_review' }>> {
+  const userId = ctx.actor.userId;
+  if (!userId) return failure('unauthenticated');
+  if (ctx.actor.roles.length) return failure('forbidden');
+  const email = input.email.trim();
+  if (
+    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,35}$/.test(userId) ||
+    !email ||
+    email.length > 320 ||
+    (input.expectedRevision !== null && !isApplicationRevision(input.expectedRevision))
+  )
+    return failure('invalid');
+
+  const { tables: db, databaseId } = ctx;
+  const permissions = ownerReadPermissions(userId);
+  const applicationId = approvalRowId(userId);
+  return inTransaction(ctx, async (tx) => {
+    const { transactionId } = tx;
+    if (!transactionId) return failure('unavailable', true);
+    const row = (tableId: string, rowId: string) => ({ databaseId, tableId, rowId, transactionId });
+    const read = async (tableId: string, rowId: string) => {
+      try {
+        return await db.getRow(row(tableId, rowId));
+      } catch (error) {
+        if (isAbsent(error)) return null;
+        throw error;
+      }
+    };
+    const account = await read('users', userId);
+    if (!account) return failure('not_found');
+    if (account.authUserId !== userId) return failure('forbidden');
+    if (account.status !== 'rejected') return failure('conflict');
+    const [prior, profile] = await Promise.all([
+      read('platform_settings', applicationId),
+      read('profiles', userId),
+    ]);
+    const application = parseApprovalRecord(prior, userId);
+    if (application?.status !== 'rejected' || application.revision !== input.expectedRevision)
+      return failure('conflict');
+    if (profile && profile.userId !== userId) return failure('forbidden');
+
+    const revision = randomUUID();
+    try {
+      await db.updateRow({
+        ...row('users', userId),
+        data: { status: 'pending_review', ...creatorConsent(account, ctx.now) },
+        permissions,
+      });
+      await persistCreatorProfileFields(ctx, input.profile, transactionId);
+      await db.updateRow({
+        ...row('platform_settings', applicationId),
+        data: approvalMetadata({
+          userId,
+          name: input.profile.name,
+          email,
+          requestedAt: ctx.now.toISOString(),
+          revision,
+          status: 'pending_review',
+          reviewedAt: null,
+          reviewedBy: null,
+          reason: null,
+        }),
+        permissions,
+      });
+      await recordAudit(ctx, tx, {
+        action: 'creator.application_resubmitted',
+        entityType: 'users',
+        entityId: userId,
+        affectedUserId: userId,
+        before: { status: 'rejected', revision: application.revision },
+        after: { status: 'pending_review', revision },
+      });
+    } catch (error) {
+      if (isConflict(error)) return failure('conflict');
+      if (error instanceof CreatorOnboardingError && error.code === 'account_disabled')
+        return failure('forbidden');
+      throw error;
+    }
+    return done({ userId, status: 'pending_review' as const });
+  });
 }
 
 async function persistCreatorProfile(
@@ -77,14 +182,7 @@ async function persistCreatorProfile(
       databaseId,
       tableId: 'users',
       rowId: userId,
-      data: {
-        acceptedTermsVersion: CURRENT_LEGAL_CONSENT_VERSION,
-        consentAt:
-          account.acceptedTermsVersion === CURRENT_LEGAL_CONSENT_VERSION &&
-          typeof account.consentAt === 'string'
-            ? account.consentAt
-            : ctx.now.toISOString(),
-      },
+      data: creatorConsent(account, ctx.now),
       permissions,
       transactionId,
     });
@@ -110,6 +208,18 @@ async function persistCreatorProfile(
       checkAccount(await db.getRow({ databaseId, tableId: 'users', rowId: userId, transactionId }));
     }
   }
+
+  await persistCreatorProfileFields(ctx, input, transactionId);
+}
+
+async function persistCreatorProfileFields(
+  ctx: CoreContext,
+  input: OnboardingInput,
+  transactionId: string,
+) {
+  const { tables: db, databaseId } = ctx;
+  const userId = ctx.actor.userId;
+  const permissions = ownerReadPermissions(userId);
 
   async function upsert(tableId: string, rowId: string, data: Record<string, unknown>) {
     try {

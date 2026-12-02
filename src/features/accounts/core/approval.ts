@@ -20,8 +20,9 @@ import { recordAudit, recordOutbox } from '../../workspace/core/record';
 import { inTransaction } from '../../workspace/core/transaction';
 import {
   accountApprovalStatus,
-  approvalKey,
+  approvalMetadata,
   approvalRowId,
+  isApplicationRevision,
   parseApprovalRecord,
   type AccountApprovalStatus,
   type ApplicationRecord,
@@ -55,10 +56,6 @@ async function optionalRow(
   }
 }
 
-function metadata(record: ApplicationRecord) {
-  return { key: approvalKey(record.userId), valueJson: JSON.stringify(record), public: false };
-}
-
 export type EnsureCreatorApplicationInput = {
   /** Values obtained by the trusted host from Account.get(), not from form fields. */
   name: string;
@@ -90,8 +87,7 @@ export async function ensureCreatorApplication(
     const current = await optionalRow(ctx, 'users', userId, tx.transactionId);
     if (current && current.authUserId !== userId) return failure('forbidden');
     const status = current ? accountApprovalStatus(current.status) : 'pending_review';
-    // Existing active creators are grandfathered. Rejected/suspended accounts
-    // cannot reopen themselves by signing up or submitting onboarding again.
+    // Existing decisions change only through the matching approval operations.
     if (current && status !== 'pending_review') return done({ userId, status });
     if (!current) {
       await createTableRow(ctx.tables, {
@@ -123,6 +119,7 @@ export async function ensureCreatorApplication(
       name: input.name.trim(),
       email: input.email.trim(),
       requestedAt: input.authCreatedAt,
+      revision: null,
       status: 'pending_review',
       reviewedAt: null,
       reviewedBy: null,
@@ -132,7 +129,7 @@ export async function ensureCreatorApplication(
       databaseId: ctx.databaseId,
       tableId: 'platform_settings',
       rowId: approvalRowId(userId),
-      data: metadata(record),
+      data: approvalMetadata(record),
       permissions: ownerReadPermissions(userId),
       transactionId: tx.transactionId,
     });
@@ -152,6 +149,7 @@ export type ReviewCreatorApplicationInput = {
   decision: 'approve' | 'reject';
   reason?: string;
   expectedStatus: AccountApprovalStatus;
+  expectedRevision?: string | null;
   panelUrl: string;
 };
 
@@ -172,7 +170,8 @@ export async function reviewCreatorApplication(
     !['approve', 'reject'].includes(input.decision) ||
     reason.length > 2000 ||
     (input.decision === 'reject' && reason.length < 3) ||
-    !['pending_review', 'rejected'].includes(input.expectedStatus)
+    !['pending_review', 'rejected'].includes(input.expectedStatus) ||
+    (input.expectedRevision != null && !isApplicationRevision(input.expectedRevision))
   )
     return failure('invalid');
 
@@ -197,12 +196,14 @@ export async function reviewCreatorApplication(
       return failure('invalid');
     const prior = parseApprovalRecord(priorRow, userId);
     if (priorRow && !prior) return failure('conflict');
+    if ((prior?.revision ?? null) !== (input.expectedRevision ?? null)) return failure('conflict');
     const next: 'active' | 'rejected' = input.decision === 'approve' ? 'active' : 'rejected';
     const record: ApplicationRecord = {
       userId,
       name: prior?.name ?? text(profile?.name),
       email: prior?.email ?? '',
       requestedAt: prior?.requestedAt ?? text(current.$createdAt),
+      revision: prior?.revision ?? null,
       status: next,
       reviewedAt: ctx.now.toISOString(),
       reviewedBy: ctx.actor.userId,
@@ -221,26 +222,32 @@ export async function reviewCreatorApplication(
       databaseId: ctx.databaseId,
       tableId: 'platform_settings',
       rowId: approvalRowId(userId),
-      data: metadata(record),
+      data: approvalMetadata(record),
       permissions: ownerReadPermissions(userId),
       transactionId: tx.transactionId,
     });
     const eventType =
       next === 'active' ? 'creator.application_approved' : 'creator.application_rejected';
+    const rejectionRevision = next === 'rejected' ? record.revision : null;
     await recordAudit(ctx, tx, {
       action: eventType,
       entityType: 'users',
       entityId: userId,
       affectedUserId: userId,
       reason,
-      before: { status },
-      after: { status: next },
+      before: { status, revision: record.revision },
+      after: { status: next, revision: record.revision },
     });
     await recordOutbox(ctx, tx, {
       type: eventType,
-      eventKey: `${eventType}:${userId}`,
+      eventKey: rejectionRevision
+        ? `${eventType}:${userId}:${rejectionRevision}`
+        : `${eventType}:${userId}`,
       aggregateId: userId,
-      payload: next === 'active' ? { userId, panelUrl: input.panelUrl } : { userId },
+      payload:
+        next === 'active'
+          ? { userId, panelUrl: input.panelUrl }
+          : { userId, ...(rejectionRevision ? { revision: rejectionRevision } : {}) },
     });
     return done({ userId, status: next });
   });
@@ -285,6 +292,7 @@ async function applicationItem(
     name: record?.name || profile?.name || '',
     email: record?.email ?? '',
     requestedAt: record?.requestedAt ?? text(user.$createdAt),
+    revision: record?.revision ?? null,
     reviewedAt: record?.reviewedAt ?? null,
     reviewedBy: record?.reviewedBy ?? null,
     reason: record?.reason ?? null,
