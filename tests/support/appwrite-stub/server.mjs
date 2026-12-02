@@ -414,6 +414,7 @@ export async function startStub(options = {}) {
             'social_accounts',
             'audit_logs',
             'audit_log_snapshots',
+            'outbox_events',
           ].includes(tableId)
         ) &&
         request.method !== 'GET'

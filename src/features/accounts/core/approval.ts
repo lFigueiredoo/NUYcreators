@@ -225,11 +225,10 @@ export async function reviewCreatorApplication(
       permissions: ownerReadPermissions(userId),
       transactionId: tx.transactionId,
     });
+    const eventType =
+      next === 'active' ? 'creator.application_approved' : 'creator.application_rejected';
     await recordAudit(ctx, tx, {
-      action:
-        input.decision === 'approve'
-          ? 'creator.application_approved'
-          : 'creator.application_rejected',
+      action: eventType,
       entityType: 'users',
       entityId: userId,
       affectedUserId: userId,
@@ -237,14 +236,12 @@ export async function reviewCreatorApplication(
       before: { status },
       after: { status: next },
     });
-    if (next === 'active') {
-      await recordOutbox(ctx, tx, {
-        type: 'creator.application_approved',
-        eventKey: `creator.application_approved:${userId}`,
-        aggregateId: userId,
-        payload: { userId, panelUrl: input.panelUrl },
-      });
-    }
+    await recordOutbox(ctx, tx, {
+      type: eventType,
+      eventKey: `${eventType}:${userId}`,
+      aggregateId: userId,
+      payload: next === 'active' ? { userId, panelUrl: input.panelUrl } : { userId },
+    });
     return done({ userId, status: next });
   });
 }

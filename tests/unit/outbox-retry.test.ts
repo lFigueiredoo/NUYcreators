@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { approvalKey, approvalRowId } from '../../src/features/accounts/domain/approval';
 import type { CoreContext } from '../../src/features/workspace/core';
 import { OUTBOX_MAX_ATTEMPTS, processOutbox } from '../../src/features/workspace/core/outbox';
 
@@ -19,11 +20,12 @@ function event(overrides: Partial<Row> = {}): Row {
   };
 }
 
-function memoryTables(rows: Row[], failDelivery = false, users: Row[] = []) {
+function memoryTables(rows: Row[], failDelivery = false, users: Row[] = [], settings: Row[] = []) {
   const store = new Map<string, Map<string, Row>>([
     ['outbox_events', new Map(rows.map((row) => [row.$id, { ...row }]))],
     ['notifications', new Map()],
     ['users', new Map(users.map((user) => [user.$id, user]))],
+    ['platform_settings', new Map(settings.map((row) => [row.$id, row]))],
   ]);
   const table = (id: string) => store.get(id) ?? new Map<string, Row>();
   const api = {
@@ -189,4 +191,89 @@ describe('retry e dead-letter do outbox', () => {
     expect(db.row('outbox_events', pending.$id)).toMatchObject({ status: 'processed' });
     expect(db.count('notifications')).toBe(0);
   });
+});
+
+describe('e-mail de recusa no outbox', () => {
+  const userId = 'creator-1';
+  const staleReason = 'Motivo informado em um evento desatualizado.';
+  const reason = 'Precisamos verificar o perfil público.';
+  const account = { $id: userId, authUserId: userId, status: 'rejected' };
+  const pending = event({
+    eventKey: `creator.application_rejected:${userId}`,
+    type: 'creator.application_rejected',
+    aggregateId: userId,
+    payloadJson: JSON.stringify({ userId, reason: staleReason }),
+  });
+  const metadata = {
+    userId,
+    name: 'Criadora',
+    email: 'sem-entrega@example.test',
+    requestedAt: NOW.toISOString(),
+    status: 'rejected',
+    reason,
+  };
+  const record = {
+    $id: approvalRowId(userId),
+    key: approvalKey(userId),
+    public: false,
+    valueJson: JSON.stringify(metadata),
+  };
+
+  it('usa o motivo privado atual e reagenda falhas de envio sem copiar o motivo', async () => {
+    const db = memoryTables([pending], false, [account], [record]);
+    const sendRejectionEmail = vi
+      .fn(async () => {})
+      .mockRejectedValueOnce(new Error('indisponível'));
+
+    const first = await processOutbox(context(db.api), { sendRejectionEmail });
+    expect(first.ok && first.value).toMatchObject({ failed: 1, skipped: 0 });
+    expect(db.row('outbox_events', pending.$id)).toMatchObject({
+      status: 'pending',
+      payloadJson: pending.payloadJson,
+      attempts: 1,
+    });
+
+    const later = { ...context(db.api), now: new Date('2026-11-04T12:02:00.000Z') };
+    const second = await processOutbox(later, { sendRejectionEmail });
+    expect(second.ok && second.value).toMatchObject({ processed: 1, failed: 0 });
+    expect(sendRejectionEmail.mock.calls).toEqual([
+      [{ eventKey: pending.eventKey, userId, reason }],
+      [{ eventKey: pending.eventKey, userId, reason }],
+    ]);
+    expect(db.row('outbox_events', pending.$id)).toMatchObject({ status: 'processed' });
+    expect(db.count('notifications')).toBe(0);
+  });
+
+  it.each([
+    {
+      title: 'a conta foi aprovada depois da recusa',
+      users: [{ ...account, status: 'active' }],
+      settings: [record],
+    },
+    { title: 'a conta já foi removida', users: [], settings: [record] },
+    { title: 'os metadados já foram removidos', users: [account], settings: [] },
+  ])('ignora o evento se $title', async ({ users, settings }) => {
+    const db = memoryTables([pending], false, users, settings);
+    const sendRejectionEmail = vi.fn(async () => {});
+
+    const result = await processOutbox(context(db.api), { sendRejectionEmail });
+    expect(result.ok && result.value).toMatchObject({ processed: 0, skipped: 1, failed: 0 });
+    expect(sendRejectionEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { ...record, public: true },
+    { ...record, valueJson: JSON.stringify({ ...metadata, userId: 'outra-criadora' }) },
+    { ...record, valueJson: JSON.stringify({ ...metadata, reason: '  ' }) },
+  ])(
+    'nunca envia o motivo de um registro público, de outro perfil ou sem motivo válido',
+    async (invalidRecord) => {
+      const db = memoryTables([pending], false, [account], [invalidRecord]);
+      const sendRejectionEmail = vi.fn(async () => {});
+
+      const result = await processOutbox(context(db.api), { sendRejectionEmail });
+      expect(result.ok && result.value).toMatchObject({ processed: 0, skipped: 0, failed: 1 });
+      expect(sendRejectionEmail).not.toHaveBeenCalled();
+    },
+  );
 });

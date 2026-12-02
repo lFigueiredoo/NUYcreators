@@ -1,8 +1,12 @@
 import { MessageStatus, Messaging, Users, type Client, type Models } from 'node-appwrite';
 import { rowId } from '../../src/features/workspace/core/ids';
-import type { ApprovalEmailEvent } from '../../src/features/workspace/core/outbox';
+import type {
+  ApprovalEmailEvent,
+  RejectionEmailEvent,
+} from '../../src/features/workspace/core/outbox';
 
-const subject = 'Seu cadastro no NUY Creators foi aprovado';
+const approvalSubject = 'Seu cadastro no NUY Creators foi aprovado';
+const rejectionSubject = 'Seu cadastro no NUY Creators não foi aprovado';
 
 function panelLink(raw: string): string {
   const link = new URL(raw);
@@ -20,10 +24,27 @@ function welcomeEmail(link: string): string {
   ].join('');
 }
 
+function rejectionEmail(reason: string): string {
+  const escapedReason = reason
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;')
+    .replace(/\r\n|\r|\n/g, '<br>');
+  return [
+    '<h1>Seu cadastro não foi aprovado</h1>',
+    '<p>A equipe analisou seu cadastro no NUY Creators.</p>',
+    `<p><strong>Motivo informado pela equipe</strong><br>${escapedReason}</p>`,
+    '<p>Equipe NUY Creators</p>',
+  ].join('');
+}
+
 function acceptedMessage(
   message: Models.Message,
   messageId: string,
   targetId: string,
+  subject: string,
   content: string,
 ): boolean {
   const data = message.data as Record<string, unknown>;
@@ -46,12 +67,15 @@ function acceptedMessage(
   );
 }
 
-export function approvalEmailSender(client: Client) {
+export function creatorApplicationEmailSender(client: Client) {
   const users = new Users(client);
   const messaging = new Messaging(client);
 
-  return async ({ eventKey, userId, panelUrl }: ApprovalEmailEvent): Promise<void> => {
-    const content = welcomeEmail(panelLink(panelUrl));
+  async function deliver(
+    { eventKey, userId }: Pick<ApprovalEmailEvent, 'eventKey' | 'userId'>,
+    subject: string,
+    content: string,
+  ): Promise<void> {
     const user = await users.get({ userId });
     if (user.$id !== userId || !user.status || !user.email || !user.emailVerification)
       throw new Error('approval_email_unverified_recipient');
@@ -83,7 +107,16 @@ export function approvalEmailSender(client: Client) {
     }
     // O Appwrite assume a entrega a partir daqui. "Processing" confirma a fila,
     // enquanto "Sent" é o estado de entrega registrado pelo Messaging.
-    if (!acceptedMessage(result, messageId, targetId, content))
+    if (!acceptedMessage(result, messageId, targetId, subject, content))
       throw new Error('approval_email_not_accepted');
+  }
+
+  return {
+    async sendApprovalEmail(event: ApprovalEmailEvent) {
+      await deliver(event, approvalSubject, welcomeEmail(panelLink(event.panelUrl)));
+    },
+    async sendRejectionEmail(event: RejectionEmailEvent) {
+      await deliver(event, rejectionSubject, rejectionEmail(event.reason));
+    },
   };
 }

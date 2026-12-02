@@ -51,7 +51,7 @@ export function AdminApprovals({
           <p>
             {outcome === 'approved'
               ? 'Conta aprovada. O painel foi liberado e o aviso por e-mail entrou na fila.'
-              : 'Cadastro recusado. O motivo está disponível para a pessoa ao acessar a conta.'}
+              : 'Cadastro recusado. O e-mail com o motivo entrou na fila de envio.'}
           </p>
         </div>
       ) : null}

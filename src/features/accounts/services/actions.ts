@@ -70,7 +70,7 @@ export async function reviewCreatorApplicationAction(
       message: 'Não foi possível confirmar a decisão. Recarregue a lista e tente novamente.',
     };
   }
-  if (decision === 'approve' && env.APPWRITE_FUNCTIONS_ENABLED === 'true') {
+  if (env.APPWRITE_FUNCTIONS_ENABLED === 'true') {
     const secret = (await cookies()).get(SESSION_COOKIE)?.value;
     if (secret)
       after(async () => {
@@ -81,7 +81,7 @@ export async function reviewCreatorApplicationAction(
           });
         } catch (error) {
           // A agenda da Function ainda pode processar o evento confirmado.
-          console.error('[accounts:approval-email] disparo imediato indisponível', {
+          console.error('[accounts:decision-email] disparo imediato indisponível', {
             code: (error as { code?: number }).code ?? 0,
           });
         }

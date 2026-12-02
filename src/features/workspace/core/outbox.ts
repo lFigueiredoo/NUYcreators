@@ -5,6 +5,7 @@ import {
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
+import { approvalRowId, parseApprovalRecord } from '../../accounts/domain/approval';
 import { done, failure, type CoreContext, type CoreResult } from './context';
 import { deliverNotification } from './notify';
 
@@ -32,6 +33,7 @@ export type OutboxOutcome = {
 };
 
 export type ApprovalEmailEvent = { eventKey: string; userId: string; panelUrl: string };
+export type RejectionEmailEvent = { eventKey: string; userId: string; reason: string };
 
 /** Teto por execução: o job é idempotente, então rodar de novo continua de onde parou. */
 const BATCH = 50;
@@ -102,6 +104,7 @@ export async function processOutbox(
   input: {
     limit?: number;
     sendApprovalEmail?: (event: ApprovalEmailEvent) => Promise<void>;
+    sendRejectionEmail?: (event: RejectionEmailEvent) => Promise<void>;
   } = {},
 ): Promise<CoreResult<OutboxOutcome>> {
   const limit = Math.min(Math.max(input.limit ?? BATCH, 1), BATCH);
@@ -127,6 +130,7 @@ export async function processOutbox(
     const userId = text(payload.userId);
     const copy = message(type, payload);
     const approvalEmail = type === 'creator.application_approved';
+    const rejectionEmail = type === 'creator.application_rejected';
     const attempts = Math.max(0, Math.trunc(Number(event.attempts) || 0));
     // Compatibilidade com eventos que já chegaram ao teto antes desta versão.
     if (attempts >= OUTBOX_MAX_ATTEMPTS) {
@@ -135,7 +139,7 @@ export async function processOutbox(
       deadLettered += 1;
       continue;
     }
-    if (!approvalEmail && (!copy || !userId)) {
+    if (!approvalEmail && !rejectionEmail && (!copy || !userId)) {
       // Evento sem destinatário ou sem texto conhecido: marcado como processado
       // para não travar a fila, mas contado como ignorado — não fingimos entrega.
       await settle(ctx, id, 'processed', attempts);
@@ -143,23 +147,29 @@ export async function processOutbox(
       continue;
     }
     try {
-      if (approvalEmail) {
-        const panelUrl = text(payload.panelUrl);
+      if (approvalEmail || rejectionEmail) {
         if (
-          !input.sendApprovalEmail ||
           !/^[a-zA-Z0-9._-]{1,36}$/.test(userId) ||
           event.aggregateId !== userId ||
-          eventKey !== `creator.application_approved:${userId}` ||
-          !panelUrl
+          eventKey !== `${type}:${userId}`
         ) {
-          throw new Error('approval_email_unavailable');
+          throw new Error('application_email_invalid_event');
         }
-        if (!(await stillApproved(ctx, userId))) {
+        const current = await hasAccountStatus(ctx, userId, approvalEmail ? 'active' : 'rejected');
+        const reason = current && rejectionEmail ? await currentRejectionReason(ctx, userId) : null;
+        if (!current || (rejectionEmail && reason === null)) {
           await settle(ctx, id, 'processed', attempts);
           skipped += 1;
           continue;
         }
-        await input.sendApprovalEmail({ eventKey, userId, panelUrl });
+        if (reason !== null) {
+          if (!input.sendRejectionEmail) throw new Error('rejection_email_unavailable');
+          await input.sendRejectionEmail({ eventKey, userId, reason });
+        } else {
+          const panelUrl = text(payload.panelUrl);
+          if (!input.sendApprovalEmail || !panelUrl) throw new Error('approval_email_unavailable');
+          await input.sendApprovalEmail({ eventKey, userId, panelUrl });
+        }
       } else if (copy) {
         await deliverNotification(ctx, {
           userId,
@@ -186,18 +196,42 @@ export async function processOutbox(
   return done({ processed, failed, skipped, deadLettered });
 }
 
-async function stillApproved(ctx: CoreContext, userId: string): Promise<boolean> {
+async function hasAccountStatus(
+  ctx: CoreContext,
+  userId: string,
+  status: 'active' | 'rejected',
+): Promise<boolean> {
   try {
     const account = await getTableRow(ctx.tables, {
       databaseId: ctx.databaseId,
       tableId: 'users',
       rowId: userId,
     });
-    return account.authUserId === userId && account.status === 'active';
+    return account.authUserId === userId && account.status === status;
   } catch (error) {
     if ((error as { code?: number }).code === 404) return false;
     throw error;
   }
+}
+
+async function currentRejectionReason(ctx: CoreContext, userId: string): Promise<string | null> {
+  let row: Row;
+  try {
+    row = await getTableRow(ctx.tables, {
+      databaseId: ctx.databaseId,
+      tableId: 'platform_settings',
+      rowId: approvalRowId(userId),
+    });
+  } catch (error) {
+    if ((error as { code?: number }).code === 404) return null;
+    throw error;
+  }
+  const application = parseApprovalRecord(row, userId);
+  if (!application) throw new Error('rejection_email_invalid_record');
+  if (application.status !== 'rejected') return null;
+  const reason = application.reason?.trim() ?? '';
+  if (reason.length < 3 || reason.length > 2000) throw new Error('rejection_email_invalid_reason');
+  return reason;
 }
 
 /** Fecha o evento. A espera cresce com as tentativas — falha não vira laço quente. */

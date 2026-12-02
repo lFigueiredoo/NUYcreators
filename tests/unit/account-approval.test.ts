@@ -318,7 +318,15 @@ describe('decisão administrativa de cadastro', () => {
         expectedStatus: 'pending_review',
       }),
     ).toMatchObject({ ok: true, value: { status: 'rejected' } });
-    expect(db.rows('outbox_events')).toHaveLength(0);
+    expect(db.rows('outbox_events')).toMatchObject([
+      {
+        type: 'creator.application_rejected',
+        eventKey: `creator.application_rejected:${USER}`,
+        aggregateId: USER,
+        payloadJson: JSON.stringify({ userId: USER }),
+        status: 'pending',
+      },
+    ]);
     expect(
       parseApprovalRecord(db.row('platform_settings', approvalRowId(USER)), USER)?.reason,
     ).toBe('O perfil informado não pôde ser confirmado.');
@@ -357,6 +365,7 @@ describe('decisão administrativa de cadastro', () => {
     expect(db.row('users', USER)?.status).toBe('pending_review');
     expect(db.rows('platform_settings')).toHaveLength(0);
     expect(db.rows('audit_logs')).toHaveLength(0);
+    expect(db.rows('outbox_events')).toHaveLength(0);
   });
 });
 

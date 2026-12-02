@@ -1,6 +1,6 @@
 import { Client, MessageStatus, Messaging, Users, type Models } from 'node-appwrite';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { approvalEmailSender } from '../../functions/process-outbox/approval-mail';
+import { creatorApplicationEmailSender } from '../../functions/process-outbox/approval-mail';
 import { rowId } from '../../src/features/workspace/core/ids';
 
 const event = {
@@ -57,13 +57,13 @@ function simulateMessaging() {
   return { create, get };
 }
 
-describe('transporte do e-mail de aprovação', () => {
+describe('transporte do e-mail de decisão sobre cadastro', () => {
   afterEach(() => vi.restoreAllMocks());
 
   it('usa um ID estável e apenas o target do e-mail principal verificado', async () => {
     vi.spyOn(Users.prototype, 'get').mockResolvedValue(verifiedUser());
     const { create, get } = simulateMessaging();
-    const deliver = approvalEmailSender(new Client());
+    const { sendApprovalEmail: deliver } = creatorApplicationEmailSender(new Client());
 
     await deliver(event);
 
@@ -86,7 +86,7 @@ describe('transporte do e-mail de aprovação', () => {
   it('recusa a colisão com uma mensagem para outra pessoa', async () => {
     vi.spyOn(Users.prototype, 'get').mockResolvedValue(verifiedUser());
     const { create, get } = simulateMessaging();
-    const deliver = approvalEmailSender(new Client());
+    const { sendApprovalEmail: deliver } = creatorApplicationEmailSender(new Client());
 
     await deliver(event);
     const queued = (await create.mock.results[0].value) as Models.Message;
@@ -101,7 +101,7 @@ describe('transporte do e-mail de aprovação', () => {
       .spyOn(Users.prototype, 'get')
       .mockResolvedValue(verifiedUser({ emailVerification: false }));
     const { create } = simulateMessaging();
-    const deliver = approvalEmailSender(new Client());
+    const { sendApprovalEmail: deliver } = creatorApplicationEmailSender(new Client());
 
     await expect(
       deliver({ ...event, panelUrl: 'https://nuy.example/app?token=abc' }),
@@ -109,5 +109,40 @@ describe('transporte do e-mail de aprovação', () => {
     expect(user).not.toHaveBeenCalled();
     await expect(deliver(event)).rejects.toThrow('approval_email_unverified_recipient');
     expect(create).not.toHaveBeenCalled();
+  });
+
+  it('envia a recusa como texto seguro ao e-mail principal e reaproveita o mesmo ID', async () => {
+    vi.spyOn(Users.prototype, 'get').mockResolvedValue(verifiedUser());
+    const { create, get } = simulateMessaging();
+    const { sendRejectionEmail } = creatorApplicationEmailSender(new Client());
+    const rejection = {
+      eventKey: 'creator.application_rejected:creator-1',
+      userId: event.userId,
+      reason:
+        'Falta aceitar <perfil> & enviar "Stories".\r\nConfira o nome d\'usuário.\rÚltima linha.\nFim.',
+    };
+
+    await sendRejectionEmail(rejection);
+
+    const messageId = rowId('approval-mail', rejection.eventKey);
+    expect(create).toHaveBeenCalledWith({
+      messageId,
+      subject: 'Seu cadastro no NUY Creators não foi aprovado',
+      content: expect.stringContaining(
+        'Motivo informado pela equipe</strong><br>Falta aceitar &lt;perfil&gt; &amp; enviar ' +
+          '&quot;Stories&quot;.<br>Confira o nome d&#39;usuário.<br>Última linha.<br>Fim.',
+      ),
+      targets: [primaryTarget.$id],
+      html: true,
+    });
+    const queued = (await create.mock.results[0].value) as Models.Message;
+    const { content } = queued.data as { content: string };
+    expect(content).not.toMatch(/<a\b|<perfil>/i);
+
+    create.mockRejectedValueOnce({ code: 409 });
+    get.mockResolvedValueOnce(queued);
+    await expect(sendRejectionEmail(rejection)).resolves.toBeUndefined();
+    expect(get).toHaveBeenCalledWith({ messageId });
+    expect(create.mock.calls[1]).toEqual(create.mock.calls[0]);
   });
 });
