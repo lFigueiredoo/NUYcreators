@@ -106,7 +106,14 @@ describe('action administrativa de aprovação de cadastros', () => {
       expect.objectContaining({
         actor: { userId: 'admin-confirmado', roles: ['admin'] },
       }),
-      { userId: 'creator.1', decision: 'approve', expectedStatus: 'pending_review', reason: '' },
+      {
+        userId: 'creator.1',
+        decision: 'approve',
+        expectedStatus: 'pending_review',
+        expectedRevision: null,
+        reason: '',
+        panelUrl: 'https://nuy.example/app',
+      },
     );
     expect(mocks.revalidate).toHaveBeenCalledWith('/admin/aprovacoes');
   });
@@ -118,5 +125,26 @@ describe('action administrativa de aprovação de cadastros', () => {
     });
     expect(mocks.revalidate).not.toHaveBeenCalled();
     expect(mocks.redirect).not.toHaveBeenCalled();
+  });
+
+  it('encaminha a versão reenviada ao núcleo para validar se o cartão ainda está atual', async () => {
+    const revision = '12345678-1234-4234-8234-123456789abc';
+    await expect(
+      reviewCreatorApplicationAction({ message: '' }, form({ expectedRevision: revision })),
+    ).rejects.toThrow('redirect:/admin/aprovacoes?status=pending_review&resultado=approved');
+    expect(mocks.review).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ expectedRevision: revision }),
+    );
+  });
+
+  it('recusa versão malformada sem registrar uma decisão', async () => {
+    await expect(
+      reviewCreatorApplicationAction(
+        { message: '' },
+        form({ expectedRevision: 'versão-inválida' }),
+      ),
+    ).resolves.toMatchObject({ message: expect.stringContaining('decisão válida') });
+    expect(mocks.review).not.toHaveBeenCalled();
   });
 });

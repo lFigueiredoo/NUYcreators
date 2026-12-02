@@ -63,7 +63,7 @@ export default async function AwaitingApproval() {
               : 'Recebemos seu perfil. Assim que a equipe NUY aprovar o cadastro, o painel será aberto automaticamente.'
         }
       >
-        {!rejected && <ApprovalStatusRefresh userId={user.$id} />}
+        <ApprovalStatusRefresh userId={user.$id} currentStatus={status} />
         <div className={approvalStyles.statusBox}>
           <Icon size={24} aria-hidden="true" />
           <div>

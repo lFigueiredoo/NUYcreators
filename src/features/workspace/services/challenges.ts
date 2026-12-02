@@ -27,7 +27,7 @@ export async function loadDailyActivities(
   secret: string,
   userId: string,
   now: Date,
-): Promise<DailyActivity[]> {
+): Promise<DailyActivity[] | null> {
   const result = await listSession(
     secret,
     SCOPE,
@@ -44,7 +44,7 @@ export async function loadDailyActivities(
     }),
     { queries: [Query.equal('active', true), Query.orderAsc('name')], limit: 100 },
   );
-  if (result.state !== 'ok') return [];
+  if (result.state !== 'ok') return null;
 
   const date = brasiliaDate(now);
   const activities: DailyActivity[] = [];

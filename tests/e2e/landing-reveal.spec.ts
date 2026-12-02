@@ -27,6 +27,12 @@ test('o teclado mostra todas as fotos do carrossel com movimento reduzido', asyn
       }),
     )
     .toBeGreaterThan(0.99);
+  await track.press('ArrowLeft');
+  await expect(announcement).toHaveText(/@julianavilargh, foto 6 de 7/);
+  await track.press('ArrowLeft');
+  await expect(announcement).toHaveText(/@mariannemarie94, foto 5 de 7/);
+  await track.press('ArrowRight');
+  await expect(announcement).toHaveText(/@julianavilargh, foto 6 de 7/);
   await track.press('Home');
   await expect(announcement).toHaveText(/@thay_emilyane, foto 1 de 7/);
   await track.press('ArrowRight');

@@ -40,17 +40,19 @@ export function ApprovalReviewForm({
           />
           <Check size={16} aria-hidden="true" /> Aprovar conta
         </label>
-        <label className={styles.decisionOption}>
-          <input
-            type="radio"
-            name="decision"
-            value="reject"
-            checked={decision === 'reject'}
-            onChange={() => setDecision('reject')}
-            required
-          />
-          <X size={16} aria-hidden="true" /> Recusar cadastro
-        </label>
+        {status === 'pending_review' ? (
+          <label className={styles.decisionOption}>
+            <input
+              type="radio"
+              name="decision"
+              value="reject"
+              checked={decision === 'reject'}
+              onChange={() => setDecision('reject')}
+              required
+            />
+            <X size={16} aria-hidden="true" /> Recusar cadastro
+          </label>
+        ) : null}
       </fieldset>
       {!onboarded ? (
         <p className={styles.hint}>

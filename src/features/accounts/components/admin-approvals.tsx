@@ -71,13 +71,20 @@ export function AdminApprovals({
         <UnavailableState what="as solicitações de cadastro" detail={result.message} />
       ) : (
         <>
+          {result.value.unavailableCount > 0 && (
+            <p className={styles.feedback} role="status">
+              {result.value.unavailableCount === 1
+                ? 'Um cadastro está indisponível para análise devido a uma inconsistência nos dados.'
+                : `${result.value.unavailableCount} cadastros estão indisponíveis para análise devido a inconsistências nos dados.`}
+            </p>
+          )}
           {result.value.items.length ? (
             <div className={styles.applications}>
               {result.value.items.map((application) => (
                 <ApplicationCard key={application.userId} application={application} />
               ))}
             </div>
-          ) : (
+          ) : result.value.unavailableCount === 0 ? (
             <EmptyState
               icon={<UserRound size={20} />}
               title={
@@ -93,7 +100,7 @@ export function AdminApprovals({
                   : 'As decisões registradas pela equipe ficam disponíveis nesta seção.'
               }
             />
-          )}
+          ) : null}
           <div className={styles.pagination}>
             <p>
               {result.value.items.length}{' '}

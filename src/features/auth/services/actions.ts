@@ -209,6 +209,20 @@ export async function recoveryAction(_previous: FormState, form: FormData): Prom
     message: 'Se houver uma conta com esse email, você receberá as instruções de recuperação.',
   };
 }
+
+function recoveryPasswordError(error: unknown): string | null {
+  switch ((error as { type?: unknown } | null)?.type) {
+    case 'password_recently_used':
+      return 'Escolha uma senha diferente das suas senhas recentes.';
+    case 'password_personal_data':
+      return 'Escolha uma senha sem informações pessoais, como seu nome ou e-mail.';
+    case 'password_pwned':
+      return 'Esta senha apareceu em um vazamento de dados. Escolha outra senha.';
+    default:
+      return null;
+  }
+}
+
 export async function resetAction(_previous: FormState, form: FormData): Promise<FormState> {
   if (!(await allowedRequest()) || !authConfigured())
     return { message: 'A recuperação ainda não está disponível.' };
@@ -227,6 +241,8 @@ export async function resetAction(_previous: FormState, form: FormData): Promise
   try {
     await createAccount().updateRecovery(parsed.data);
   } catch (error) {
+    const passwordError = recoveryPasswordError(error);
+    if (passwordError) return { message: passwordError };
     if (definitiveActionTokenError(error)) {
       store.delete({ name: RESET_TOKEN_COOKIE, path: RESET_TOKEN_PATH });
       return { message: 'Link inválido ou expirado. Solicite outro email.' };

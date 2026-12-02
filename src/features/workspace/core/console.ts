@@ -10,6 +10,7 @@ import {
   type Row,
 } from '../../../lib/appwrite/data/contract';
 import { rankingTimeZone } from '../domain/ranking';
+import { ledgerPointType } from '../domain/points';
 import { instantIn } from './catalog';
 import { done, failure, requiresStaff, type CoreContext, type CoreResult } from './context';
 import { rowId } from './ids';
@@ -94,7 +95,7 @@ async function count(ctx: CoreContext, tableId: string, queries: string[]): Prom
   return countTableRows(ctx.tables, {
     databaseId: ctx.databaseId,
     tableId,
-    queries: [...queries, Query.limit(1)],
+    queries,
   });
 }
 
@@ -123,7 +124,7 @@ function dayEnd(value: string | null | undefined): string | null {
   const raw = (value ?? '').trim();
   if (!raw) return null;
   if (!DAY.test(raw)) return raw;
-  return instantIn(`${raw}T23:59`, rankingTimeZone);
+  return instantIn(`${raw}T23:59:59.999`, rankingTimeZone);
 }
 
 export type CatalogChallenge = {
@@ -1115,7 +1116,8 @@ export async function adminReport(
   for (const row of ledger.rows) {
     const amount = integer(row.amount);
     if (amount > 0) granted += amount;
-    else redeemed += -amount;
+    else if (amount < 0 && ledgerPointType(text(row.type), text(row.referenceType)) === 'redeem')
+      redeemed += -amount;
   }
 
   const weekRows: ReportSummary['weeks'] = [];

@@ -4,6 +4,7 @@ import { Query } from 'node-appwrite';
 import { levelProgress, type Level, type LevelProgress } from '../domain/levels';
 import {
   journeySummary,
+  ledgerPointType,
   type JourneySummary,
   type PointAccount,
   type Transaction,
@@ -30,13 +31,14 @@ function mapAccount(document: Document): PointAccount {
 }
 
 function mapTransaction(document: Document): Transaction {
+  const referenceType = optionalText(document.referenceType);
   return {
     id: text(document.$id),
-    type: text(document.type),
+    type: ledgerPointType(text(document.type), referenceType),
     amount: integer(document.amount),
     description: text(document.description),
     createdAt: text(document.createdAt),
-    referenceType: optionalText(document.referenceType),
+    referenceType,
   };
 }
 

@@ -160,9 +160,8 @@ export function ReportsScreen({
                     </div>
                   </dl>
                   <p className={styles.formHint}>
-                    Soma do extrato de pontos no período. Concedidos menos resgatados é o saldo que
-                    entrou no sistema — não é o saldo disponível das creators, que continua no
-                    extrato de cada uma.
+                    Concedidos soma os créditos do período. Resgatados soma os débitos de
+                    recompensas. O saldo disponível de cada creator está no próprio extrato.
                   </p>
                 </Block>
 

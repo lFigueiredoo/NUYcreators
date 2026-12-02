@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { CURRENT_LEGAL_CONSENT_VERSION } from '../../src/features/legal/versions';
 import {
   ensureCreatorApplication,
@@ -630,6 +630,54 @@ describe('fila administrativa e origem do estado', () => {
     expect(second.value.items).toHaveLength(23);
     expect(second.value.items[0].userId).toBe('creator-050');
     expect(second.value.nextCursor).toBeNull();
+  });
+
+  it('mantém os cadastros válidos na fila e bloqueia decisão sobre dados malformados', async () => {
+    const brokenUser = 'creator-0';
+    const wrongOwner = 'creator-2';
+    const brokenRecord = { ...application(brokenUser), valueJson: '{dados inválidos' };
+    const mismatchedRecord = { ...application(wrongOwner), valueJson: application().valueJson };
+    const db = memory({
+      users: [user(), user('pending_review', brokenUser), user('pending_review', wrongOwner)],
+      profiles: [profile(), profile(brokenUser), profile(wrongOwner)],
+      platform_settings: [application(), brokenRecord, mismatchedRecord],
+    });
+    const admin = context(db, ['admin'], 'admin-1');
+
+    const result = await loadCreatorApplications(admin, { status: 'pending_review' });
+    expect(result).toMatchObject({
+      ok: true,
+      value: { items: [{ userId: USER }], unavailableCount: 2, scanned: 3, nextCursor: null },
+    });
+    expect(JSON.stringify(result)).not.toContain('dados inválidos');
+    for (const userId of [brokenUser, wrongOwner]) {
+      expect(
+        await reviewCreatorApplication(admin, {
+          userId,
+          decision: 'approve',
+          expectedStatus: 'pending_review',
+          panelUrl,
+        }),
+      ).toMatchObject({ ok: false, failure: { code: 'conflict' } });
+      expect(db.row('users', userId)).toMatchObject({ status: 'pending_review' });
+    }
+    expect(db.rows('audit_logs')).toHaveLength(0);
+    expect(db.rows('outbox_events')).toHaveLength(0);
+  });
+
+  it('sinaliza falha de Appwrite como retentável e volta a carregar a fila na tentativa seguinte', async () => {
+    const db = memory({ users: [user()], platform_settings: [application()] });
+    const admin = context(db, ['admin'], 'admin-1');
+    vi.spyOn(db.api, 'listRows').mockRejectedValueOnce(new Error('erro temporário do Appwrite'));
+
+    expect(await loadCreatorApplications(admin, { status: 'pending_review' })).toMatchObject({
+      ok: false,
+      failure: { code: 'unavailable', retryable: true },
+    });
+    expect(await loadCreatorApplications(admin, { status: 'pending_review' })).toMatchObject({
+      ok: true,
+      value: { items: [{ userId: USER }], unavailableCount: 0 },
+    });
   });
 
   it('não lê metadata pública ou de outra identidade como aprovação', () => {

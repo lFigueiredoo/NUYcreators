@@ -5,13 +5,15 @@ import {
   incrementColumn,
   isAbsent,
   isConflict,
+  listTableRows,
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
 import { Permission, Query, Role } from 'node-appwrite';
 import { ownerReadPermissions } from '../../../lib/security/permissions';
 import { levelFor, type Level } from '../domain/levels';
-import { rowId } from './ids';
+import { ledgerPointType } from '../domain/points';
+import { rankingPeriodKey, rowId } from './ids';
 import type { CoreContext } from './context';
 import type { Staged } from './record';
 
@@ -241,14 +243,14 @@ export async function debitAvailableBalance(
       rowId: id,
       data: {
         userId: input.userId,
-        type: 'redeem',
+        type: ledgerPointType('redeem', input.referenceType),
         amount: -input.amount,
         referenceId: input.referenceId,
         referenceType: input.referenceType,
         description: input.description.slice(0, 2000),
         createdAt: ctx.now.toISOString(),
         idempotencyKey: input.idempotencyKey,
-        // Resgate não é conquista: zero explícito, ranking intacto.
+        // Débito de saldo não altera o ranking.
         rankingDelta: 0,
         actorId: ctx.actor.userId,
       },
@@ -296,12 +298,44 @@ async function projectRanking(
 ): Promise<void> {
   const scope = ranking.campaignId || ranking.periodKey;
   const id = rowId('rank', scope, userId);
-  const existing = await readRankingEntry(ctx, tx, id);
+  const periodKey = rankingPeriodKey(ranking.periodKey, ranking.campaignId);
+  let existing = await readRankingEntry(ctx, tx, id);
+  if (!existing) {
+    const [dimension, value] = ranking.campaignId
+      ? ['campaignId', ranking.campaignId]
+      : ['periodKey', periodKey];
+    const legacy = (
+      await listTableRows(ctx.tables, {
+        databaseId: ctx.databaseId,
+        tableId: 'ranking_entries',
+        queries: [Query.equal(dimension, value), Query.equal('userId', userId), Query.limit(1)],
+        transactionId: tx.transactionId,
+      })
+    ).rows.find((row) => row[dimension] === value && row.userId === userId);
+    if (
+      legacy &&
+      !ranking.campaignId &&
+      typeof legacy.campaignId === 'string' &&
+      legacy.campaignId
+    ) {
+      // Libera o índice mensal ocupado por uma campanha gravada pelo formato antigo.
+      await updateTableRow(ctx.tables, {
+        databaseId: ctx.databaseId,
+        tableId: 'ranking_entries',
+        rowId: String(legacy.$id),
+        data: { periodKey: rankingPeriodKey(periodKey, legacy.campaignId) },
+        transactionId: tx.transactionId,
+      });
+    } else {
+      existing = legacy ?? null;
+    }
+  }
   if (existing) {
+    const existingId = String(existing.$id);
     await incrementColumn(ctx.tables, {
       databaseId: ctx.databaseId,
       tableId: 'ranking_entries',
-      rowId: id,
+      rowId: existingId,
       column: 'earnedPoints',
       value: ranking.delta,
       transactionId: tx.transactionId,
@@ -309,8 +343,8 @@ async function projectRanking(
     await updateTableRow(ctx.tables, {
       databaseId: ctx.databaseId,
       tableId: 'ranking_entries',
-      rowId: id,
-      data: { lastEarnedAt: ctx.now.toISOString() },
+      rowId: existingId,
+      data: { periodKey, lastEarnedAt: ctx.now.toISOString() },
       transactionId: tx.transactionId,
     });
     return;
@@ -320,7 +354,7 @@ async function projectRanking(
     tableId: 'ranking_entries',
     rowId: id,
     data: {
-      periodKey: ranking.periodKey,
+      periodKey,
       userId,
       campaignId: ranking.campaignId || null,
       earnedPoints: ranking.delta,

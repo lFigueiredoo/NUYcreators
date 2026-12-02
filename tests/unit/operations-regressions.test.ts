@@ -1,5 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
-import { moderationQueue, type CoreContext } from '../../src/features/workspace/core';
+import {
+  adminReport,
+  adminSubmissions,
+  moderationQueue,
+  type CoreContext,
+} from '../../src/features/workspace/core';
+import { ledgerPointType, pointTypeLabel } from '../../src/features/workspace/domain/points';
 import { academyDateLabel } from '../../src/features/academy/domain';
 import { exactRedemptionCounts } from '../../src/features/workspace/services/rewards';
 
@@ -30,6 +36,59 @@ describe('regressões operacionais', () => {
   it('formata datas no dia civil de São Paulo', () => {
     expect(academyDateLabel('2026-11-04T01:30:00.000Z')).toBe('03/11/2026');
     expect(academyDateLabel('data inválida')).toBe('Data indisponível');
+  });
+
+  it('inclui os envios do último segundo no filtro de submissões por dia', async () => {
+    const listRows = vi.fn(
+      async ({ tableId, queries = [] }: { tableId: string; queries?: string[] }) => {
+        if (tableId !== 'challenge_submissions') return { total: 0, rows: [] };
+        const timestamp = '2026-11-05T02:59:59.850Z';
+        const upper = queries
+          .map((query) => JSON.parse(query))
+          .find((query) => query.method === 'lessThanEqual')?.values[0];
+        const rows = timestamp <= upper ? [{ $id: 'envio-final', submittedAt: timestamp }] : [];
+        return { total: rows.length, rows };
+      },
+    );
+    const ctx = {
+      tables: { listRows },
+      databaseId: 'nuy-creators',
+      actor: { userId: 'moderador', roles: ['moderator'] },
+      now: new Date('2026-11-05T12:00:00Z'),
+      correlationId: 'unit-date-filter',
+    } as unknown as CoreContext;
+    const result = await adminSubmissions(ctx, { to: '2026-11-04' });
+    expect(result.ok && result.value.items.map((item) => item.submissionId)).toEqual([
+      'envio-final',
+    ]);
+  });
+
+  it('exclui ajustes negativos da soma de resgates e corrige o rótulo de lançamentos legados', async () => {
+    const transactions = [
+      { type: 'earn', referenceType: 'challenge_submission', amount: 100 },
+      { type: 'redeem', referenceType: 'admin_adjustment', amount: -10 },
+      { type: 'adjust', referenceType: 'admin_adjustment', amount: -15 },
+      { type: 'redeem', referenceType: 'reward_redemption', amount: -30 },
+    ];
+    const listRows = vi.fn(async ({ tableId }: { tableId: string }) => {
+      const rows = tableId === 'point_transactions' ? transactions : [];
+      return { total: rows.length, rows };
+    });
+    const ctx = {
+      tables: { listRows },
+      databaseId: 'nuy-creators',
+      actor: { userId: 'admin', roles: ['admin'] },
+      now: new Date('2026-11-05T12:00:00Z'),
+      correlationId: 'unit-points-report',
+    } as unknown as CoreContext;
+    const result = await adminReport(ctx);
+    expect(result.ok && result.value.points).toEqual({
+      granted: 100,
+      redeemed: 30,
+      truncated: false,
+    });
+    expect(pointTypeLabel(ledgerPointType('redeem', 'admin_adjustment'))).toBe('Ajuste de pontos');
+    expect(pointTypeLabel(ledgerPointType('redeem', 'reward_redemption'))).toBe('Resgate');
   });
 
   it('carrega nomes da fila de moderação em uma consulta, sem N+1', async () => {

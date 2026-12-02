@@ -7,6 +7,8 @@ import { SESSION_COOKIE, currentUser, sessionClient } from '@/lib/appwrite/serve
 import { getEnvironment } from '@/lib/env/server';
 import { sessionRoles } from '@/lib/security/authorization';
 import {
+  done,
+  inTransaction,
   markAllNotificationsRead,
   setNotificationRead,
   syncPublicProfile,
@@ -321,43 +323,30 @@ export async function commandReadAllNotifications() {
   };
 }
 
-/**
- * Perfil: dois comandos em sequência, ambos do núcleo. A edição grava o perfil;
- * a projeção pública acompanha o mesmo nome e o mesmo consentimento — desligar
- * o perfil público retira a projeção em vez de deixar o nome antigo no ranking.
- */
+/** O nome público e o consentimento só mudam juntos no mesmo commit. */
 export async function commandUpdateProfile(input: ProfileInput) {
   const ctx = await workspaceContext();
   if (!ctx) return { ok: false as const, message: OPERATIONS_OFFLINE };
-  // Privacidade primeiro: ao retirar o consentimento, a projeção pública precisa
-  // desaparecer ANTES de confirmarmos a alteração privada. Se essa limpeza
-  // falhar, nada é apresentado como sucesso e o nome antigo não é deixado para
-  // uma segunda etapa silenciosa.
-  if (!input.publicProfile) {
-    const hidden = await syncPublicProfile(ctx, {
-      displayName: input.name,
-      publicProfile: false,
-    });
-    if (!hidden.ok) return describe(hidden, '');
-  }
-  const result = await updateOwnProfile(ctx, input);
-  if (!result.ok) return describe(result, '');
-  if (!input.publicProfile)
-    return {
-      ok: true as const,
-      message: 'Perfil atualizado. Seu nome não aparece em áreas públicas.',
-      value: { ...result.value, published: false },
-    };
-  const projection = await syncPublicProfile(ctx, {
-    displayName: input.name,
-    publicProfile: true,
+  const result = await inTransaction(ctx, async ({ transactionId }) => {
+    const profile = await updateOwnProfile(ctx, input, transactionId);
+    if (!profile.ok) return profile;
+    const projection = await syncPublicProfile(
+      ctx,
+      {
+        displayName: input.name,
+        publicProfile: input.publicProfile,
+      },
+      transactionId,
+    );
+    if (!projection.ok) return projection;
+    return done({ ...profile.value, ...projection.value });
   });
-  if (!projection.ok) return describe(projection, '');
-  return {
-    ok: true as const,
-    message: 'Perfil atualizado e nome público ativado no ranking.',
-    value: { ...result.value, published: true },
-  };
+  return describe(
+    result,
+    input.publicProfile
+      ? 'Perfil atualizado e nome público ativado no ranking.'
+      : 'Perfil atualizado. Seu nome não aparece em áreas públicas.',
+  );
 }
 
 export async function commandAdjustPoints(

@@ -19,7 +19,9 @@ export default function Layout({ children }: { children: ReactNode }) {
   return (
     <div className={`pl-landing ${styles.landing} ${styles.publicShell} ${landingFontVariables}`}>
       <PublicHeader rootAnchors />
-      <main id="main">{children}</main>
+      <main id="main" tabIndex={-1}>
+        {children}
+      </main>
       <PublicFooter rootAnchors />
     </div>
   );

@@ -257,16 +257,15 @@ async function applicationItem(
   ctx: CoreContext,
   user: Row,
   applicationRow: Row | null,
-): Promise<CreatorApplication | null> {
+): Promise<CreatorApplication | 'invalid_metadata' | null> {
   const userId = text(user.$id);
   if (!validId(userId) || user.authUserId !== userId) return null;
   const status = accountApprovalStatus(user.status);
   if (status === 'unavailable') return null;
   const record = parseApprovalRecord(applicationRow, userId);
+  if (applicationRow && !record) return 'invalid_metadata';
   // Do not read profiles or social links for legacy active accounts.
   if (status === 'active' && !record) return null;
-  if (applicationRow && !record)
-    throw Object.assign(new Error('application invalid'), { code: 409 });
   const [profileRow, socialPage] = await Promise.all([
     optionalRow(ctx, 'profiles', userId),
     listTableRows(ctx.tables, {
@@ -321,6 +320,7 @@ export async function loadCreatorApplications(
     return failure('invalid');
   const items: CreatorApplication[] = [];
   let scanned = 0;
+  let unavailableCount = 0;
   let cursor = input.cursor || null;
   try {
     while (scanned < SCAN_ROOF) {
@@ -333,7 +333,7 @@ export async function loadCreatorApplications(
           ...(cursor ? [Query.cursorAfter(cursor)] : []),
         ],
       });
-      if (!page.rows.length) return done({ items, scanned, nextCursor: null });
+      if (!page.rows.length) return done({ items, scanned, unavailableCount, nextCursor: null });
       const candidates = page.rows.filter(
         (user) => accountApprovalStatus(user.status) === input.status,
       );
@@ -360,19 +360,22 @@ export async function loadCreatorApplications(
             user,
             applications.get(approvalRowId(cursor)) ?? null,
           );
-          if (item) items.push(item);
+          if (item === 'invalid_metadata') unavailableCount++;
+          else if (item) items.push(item);
         }
         if (items.length >= PAGE_SIZE || scanned >= SCAN_ROOF)
           return done({
             items,
             scanned,
+            unavailableCount,
             nextCursor:
               index < page.rows.length - 1 || page.rows.length === SCAN_PAGE ? cursor : null,
           });
       }
-      if (page.rows.length < SCAN_PAGE) return done({ items, scanned, nextCursor: null });
+      if (page.rows.length < SCAN_PAGE)
+        return done({ items, scanned, unavailableCount, nextCursor: null });
     }
-    return done({ items, scanned, nextCursor: cursor });
+    return done({ items, scanned, unavailableCount, nextCursor: cursor });
   } catch {
     return failure('unavailable', true);
   }

@@ -95,7 +95,7 @@ export function PublicHeader({
         {/* Progresso da página: 2px na base da pílula, dentro dela. Decorativo —
             o mesmo dado já está na posição da barra de rolagem. */}
         <span className={styles.headerProgress} aria-hidden="true" />
-        <Link href="/" aria-label="NUY Creators início" className={styles.lockup}>
+        <Link href="/" prefetch={false} aria-label="NUY Creators início" className={styles.lockup}>
           {/* `alt` vazio de propósito: o rótulo do link já diz o nome. */}
           <Image
             src="/brand/nuy-creators-clean/logo/nuy-creators-logo.png"
@@ -113,7 +113,7 @@ export function PublicHeader({
             âncora nativa não depende do menu. */}
         <nav className={styles.nav} aria-label="Seções da página">
           {navigation.map(([label, href]) => (
-            <Link key={label} href={href} className={styles.navLink}>
+            <Link key={label} href={href} prefetch={false} className={styles.navLink}>
               {label}
             </Link>
           ))}
@@ -121,12 +121,12 @@ export function PublicHeader({
 
         <div className={styles.accountZone}>
           {secondary.map((link) => (
-            <Link key={link.href} href={link.href} className={styles.loginLink}>
+            <Link key={link.href} href={link.href} prefetch={false} className={styles.loginLink}>
               {link.label}
             </Link>
           ))}
           {primary && (
-            <Link href={primary.href} className={styles.headerCta}>
+            <Link href={primary.href} prefetch={false} className={styles.headerCta}>
               {primary.label}
             </Link>
           )}
@@ -150,6 +150,7 @@ export function PublicHeader({
             <Link
               key={name}
               href={href}
+              prefetch={false}
               className={styles.mobileNavLink}
               onClick={() => setOpen(false)}
             >
@@ -162,6 +163,7 @@ export function PublicHeader({
               <Link
                 key={link.href}
                 href={link.href}
+                prefetch={false}
                 className={styles.mobileNavLink}
                 onClick={() => setOpen(false)}
               >

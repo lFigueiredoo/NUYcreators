@@ -19,6 +19,7 @@ import {
 } from './read';
 
 const SCOPE = 'ranking';
+const RANKING_LIMIT = 100;
 
 export type RankingRow = {
   position: number;
@@ -100,8 +101,7 @@ export async function loadRanking(
     };
   const entries = await listSession(secret, SCOPE, 'ranking_entries', mapEntry, {
     queries: [Query.equal('campaignId', campaign.id), Query.orderDesc('earnedPoints')],
-    limit: 100,
-    paged: true,
+    limit: RANKING_LIMIT,
   });
   if (entries.state !== 'ok')
     return {
@@ -115,8 +115,8 @@ export async function loadRanking(
     };
 
   const profiles = await listSession(secret, SCOPE, 'public_creator_profiles', mapPublic, {
-    queries: [],
-    limit: 100,
+    queries: [Query.orderAsc('$id')],
+    limit: 500,
     paged: true,
   });
   if (profiles.state !== 'ok')
@@ -130,32 +130,35 @@ export async function loadRanking(
       own: null,
     };
 
-  const eligibleProfiles = profiles.items.filter(
-    (profile) =>
-      profile.userId && profile.displayName.trim() && !isTestAccount(profile.displayName),
+  const names = new Map(
+    profiles.items.map((profile) => [profile.userId, profile.displayName.trim()]),
   );
-  const pointsByUser = new Map(entries.items.map((entry) => [entry.userId, entry]));
-  const mergedEntries: RankingEntry[] = eligibleProfiles.map((profile) => {
-    const entry = pointsByUser.get(profile.userId);
-    return (
-      entry ?? {
-        id: `zero:${profile.userId}`,
-        userId: profile.userId,
+  const pointsByUser = new Map<string, RankingEntry>();
+  for (const entry of entries.items) {
+    if (
+      !entry.userId ||
+      isTestAccount(names.get(entry.userId) ?? '') ||
+      pointsByUser.has(entry.userId)
+    )
+      continue;
+    pointsByUser.set(entry.userId, entry);
+  }
+  // Uma janela cheia pode ocultar pontuações abaixo da última linha exibida.
+  // Quando ela não está cheia, perfis públicos sem crédito têm zero confirmado.
+  if (entries.items.length < RANKING_LIMIT) {
+    for (const [userId, name] of names) {
+      if (!userId || !name || isTestAccount(name) || pointsByUser.has(userId)) continue;
+      pointsByUser.set(userId, {
+        id: `zero:${userId}`,
+        userId,
         earnedPoints: 0,
         lastEarnedAt: null,
-      }
-    );
-  });
-  const ranked = rankEntries(mergedEntries);
-  // `own` já está decidido aqui: depende só de `ranked`, não do nome público.
-  // Saber disso agora deixa a busca de quem está FORA da janela correr em paralelo
-  // com a leitura dos perfis, em vez de depois dela — e ela só é disparada quando
-  // faz falta: dentro da janela, `positionOf` já respondeu e a leitura extra seria
-  // desperdício. As consultas são as mesmas duas; o que muda é a ordem no tempo.
+      });
+    }
+  }
+  const ranked = rankEntries([...pointsByUser.values()]);
   const own = positionOf(ranked, userId);
   const foraDaJanela = own ? null : ownOutsideWindow(secret, campaign.id, userId);
-  const names = new Map<string, string>();
-  for (const profile of eligibleProfiles) names.set(profile.userId, profile.displayName);
 
   return {
     periodKey: key,

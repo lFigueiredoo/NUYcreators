@@ -145,6 +145,10 @@ test('as páginas legais usam a chrome pública e informam a vigência oficial',
     await expect(page.getByText(notice)).toBeVisible();
     await expect(page.getByText('SIRMIONE COMERCIO E DISTRIBUICAO LTDA')).toBeVisible();
     await expect(page.getByText(/Minuta|versão provisória/i)).toHaveCount(0);
+    const skip = page.getByRole('link', { name: 'Pular para conteúdo' });
+    await skip.focus();
+    await skip.press('Enter');
+    await expect(page.getByRole('main')).toBeFocused();
     // A versão anterior destas páginas não tinha coluna: o texto transbordava a
     // viewport. O documento precisa caber na largura em que está sendo lido.
     expect(

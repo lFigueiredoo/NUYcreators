@@ -88,5 +88,21 @@ describe('desafios diários', () => {
     expect(html).toContain('até 40 pontos');
     expect(html).toContain('href="/app/regulamento"');
     expect(html.match(/data-label="Plataforma"/g)).toHaveLength(5);
+    expect(html).toContain('Nenhuma atividade está aberta para envio');
+    expect(html).toContain('Regras gerais');
+  });
+
+  it('distingue falha de consulta das regras gerais de referência', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChallengesScreen, {
+        view: [],
+        tab: 'available',
+        now: new Date('2026-11-06T12:00:00-03:00'),
+        dailyActivities: null,
+      }),
+    );
+    expect(html).toContain('Não foi possível consultar as atividades');
+    expect(html).not.toContain('participe das atividades publicadas');
+    expect(html.match(/data-label="Plataforma"/g)).toHaveLength(5);
   });
 });

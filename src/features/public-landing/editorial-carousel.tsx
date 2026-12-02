@@ -23,6 +23,7 @@ function prefersReducedMotion() {
 export function EditorialCarousel({ influencers }: { influencers: readonly Influencer[] }) {
   const viewport = useRef<HTMLDivElement>(null);
   const track = useRef<HTMLDivElement>(null);
+  const selection = useRef<{ index: number; left: number; max: number } | null>(null);
   const [paused, setPaused] = useState(false);
   const [announcement, setAnnouncement] = useState('');
   const [failedPhotos, setFailedPhotos] = useState<ReadonlySet<string>>(() => new Set());
@@ -116,15 +117,23 @@ export function EditorialCarousel({ influencers }: { influencers: readonly Influ
       ? offsets[last]
       : Math.max(0, offsets[last] + slides[last].offsetWidth - scroller.clientWidth);
     const left = loopWidth ? scroller.scrollLeft % loopWidth : Math.min(max, scroller.scrollLeft);
+    const current = selection.current;
+    const samePosition =
+      current && current.max === max && Math.abs(current.left - scroller.scrollLeft) <= 1;
     let index = direction === 'last' ? last : 0;
-    if (direction === 'next' && left < max - 1)
-      index = offsets.findIndex((offset) => offset > left + 1);
-    if (direction === 'previous')
-      index = left <= 1 ? last : offsets.findLastIndex((offset) => offset < left - 1);
+    if (direction === 'next') {
+      if (samePosition) index = (current.index + 1) % slides.length;
+      else if (left < max - 1) index = offsets.findIndex((offset) => offset > left + 1);
+    } else if (direction === 'previous') {
+      if (samePosition) index = (current.index + last) % slides.length;
+      else index = left <= 1 ? last : offsets.findLastIndex((offset) => offset < left - 1);
+    }
     if (index < 0) return;
 
     setPaused(true);
     scroller.scrollLeft = Math.min(offsets[index], max);
+    // Várias fotos compartilham a última posição quando cabem juntas no viewport.
+    selection.current = { index, left: scroller.scrollLeft, max };
     setAnnouncement(
       `Mostrando @${influencers[index].handle}, foto ${index + 1} de ${influencers.length}.`,
     );
@@ -175,7 +184,10 @@ export function EditorialCarousel({ influencers }: { influencers: readonly Influ
                 onFocus={(event) => {
                   if (event.currentTarget.matches(':focus-visible')) setPaused(true);
                 }}
-                onClick={() => setPaused(playing)}
+                onClick={() => {
+                  if (!playing) selection.current = null;
+                  setPaused(playing);
+                }}
               >
                 {playing ? (
                   <Pause size={17} aria-hidden="true" />
@@ -218,9 +230,15 @@ export function EditorialCarousel({ influencers }: { influencers: readonly Influ
           aria-label="Fotos das criadoras NUY"
           tabIndex={0}
           onFocus={() => setPaused(true)}
-          onPointerDown={() => setPaused(true)}
+          onPointerDown={() => {
+            selection.current = null;
+            setPaused(true);
+          }}
           onWheel={(event) => {
-            if (event.deltaX || (event.shiftKey && event.deltaY)) setPaused(true);
+            if (event.deltaX || (event.shiftKey && event.deltaY)) {
+              selection.current = null;
+              setPaused(true);
+            }
           }}
         >
           <div className={styles.track} ref={track}>

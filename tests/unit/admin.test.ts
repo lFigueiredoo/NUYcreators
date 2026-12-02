@@ -374,7 +374,13 @@ describe('resumo do período', () => {
     point_transactions: [
       { $id: 't1', amount: 800, createdAt: ago(3) },
       { $id: 't2', amount: 200, createdAt: ago(3) },
-      { $id: 't3', amount: -250, createdAt: ago(1) },
+      {
+        $id: 't3',
+        type: 'redeem',
+        referenceType: 'reward_redemption',
+        amount: -250,
+        createdAt: ago(1),
+      },
       { $id: 't4', amount: 5000, createdAt: ago(120) },
     ],
     reward_redemptions: [

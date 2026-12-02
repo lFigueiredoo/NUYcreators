@@ -89,9 +89,10 @@ function DailyChallengesPanel({
   activities,
   submissionsEnabled,
 }: {
-  activities?: DailyActivity[];
+  activities?: DailyActivity[] | null;
   submissionsEnabled: boolean;
 }) {
+  const availableCount = activities?.length ?? 0;
   const items = activities?.length
     ? activities.map((item) => ({
         ...item,
@@ -111,11 +112,18 @@ function DailyChallengesPanel({
           </span>
           <div>
             <h2 id="daily-challenges-title">Desafios diários</h2>
-            <p>Consulte as regras e participe das atividades publicadas abaixo.</p>
+            <p>
+              {availableCount
+                ? 'Consulte as regras e participe das atividades publicadas abaixo.'
+                : activities === null
+                  ? 'Não foi possível consultar as atividades. A tabela abaixo reúne as regras gerais.'
+                  : 'Nenhuma atividade está aberta para envio. Consulte as regras gerais abaixo.'}
+            </p>
           </div>
         </div>
         <span className={styles.dailyChallengesBadge}>
-          <Clock3 size={14} aria-hidden="true" /> {items.length} atividades recorrentes
+          <Clock3 size={14} aria-hidden="true" />{' '}
+          {availableCount ? plural(availableCount, 'atividade ativa', 'atividades ativas') : 'Regras gerais'}
         </span>
       </header>
 
@@ -243,7 +251,7 @@ export function ChallengesScreen({
   view: ChallengeView[] | null;
   tab: ChallengeTab;
   now: Date;
-  dailyActivities?: DailyActivity[];
+  dailyActivities?: DailyActivity[] | null;
   dailySubmissionsEnabled?: boolean;
 }) {
   // Sem leitura (`view === null`) as abas vêm sem contagem e a tela mostra

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { recoveryAction, resendAction, resetAction, verifyAction } from '../services/actions';
 import { AuthFormShell } from './auth-form-shell';
+import { useAccountStatusRefresh } from './use-account-status-refresh';
 import styles from './auth-access.module.css';
 
 /**
@@ -218,7 +219,11 @@ export function ResetScreen({ configured, hasToken }: { configured: boolean; has
         lead="Abra o link que enviamos para o seu e-mail para criar uma nova senha."
       >
         <div className={styles.form}>
-          <Notice>Este endereço precisa do link enviado por e-mail para funcionar.</Notice>
+          {state.message ? (
+            <Status message={state.message} success={state.success} />
+          ) : (
+            <Notice>Este endereço precisa do link enviado por e-mail para funcionar.</Notice>
+          )}
           <Link className={styles.submit} href="/recuperar-senha">
             Solicitar novo link
             <ArrowRight size={17} aria-hidden="true" className={styles.arrow} />
@@ -318,20 +323,30 @@ export function VerificationResendForm() {
   );
 }
 
+function isEmailVerified(status: Record<string, unknown>) {
+  return status.verified === true;
+}
+
 export function VerifyScreen({
   configured,
   hasToken,
-  hasSession,
+  session,
   deliveryFailed,
 }: {
   configured: boolean;
   hasToken: boolean;
-  hasSession: boolean;
+  session: { userId: string; verified: boolean } | null;
   deliveryFailed: boolean;
 }) {
   const [state, action, pending] = useActionState(verifyAction, { message: '' });
+  useAccountStatusRefresh(
+    configured && !hasToken && session && !session.verified ? '/api/auth/email-verification' : null,
+    session?.userId ?? '',
+    isEmailVerified,
+  );
+  const verifiedSession = !hasToken && session?.verified === true && !state.message;
 
-  if (state.success)
+  if (state.success || verifiedSession)
     return (
       <AuthFormShell
         title={
@@ -339,14 +354,21 @@ export function VerifyScreen({
             E-mail <em>confirmado.</em>
           </>
         }
-        lead="Seu endereço foi verificado. Entre com a conta que você confirmou para continuar."
+        lead={
+          verifiedSession
+            ? 'Seu endereço foi verificado. Você já pode continuar para o perfil.'
+            : 'Seu endereço foi verificado. Entre com a conta que você confirmou para continuar.'
+        }
       >
         <div className={styles.done}>
           <span className={styles.doneIcon} aria-hidden="true">
             <CircleCheck size={22} />
           </span>
-          <Link className={`${styles.submit} ${styles.doneAction}`} href="/login">
-            Entrar para continuar
+          <Link
+            className={`${styles.submit} ${styles.doneAction}`}
+            href={verifiedSession ? '/onboarding' : '/login'}
+          >
+            {verifiedSession ? 'Continuar para o perfil' : 'Entrar para continuar'}
             <ArrowRight size={17} aria-hidden="true" className={styles.arrow} />
           </Link>
         </div>
@@ -386,16 +408,17 @@ export function VerifyScreen({
         </form>
       ) : (
         <div className={styles.form}>
-          {deliveryFailed && hasSession && (
+          {state.message && <Status message={state.message} success={state.success} />}
+          {!state.message && deliveryFailed && session && (
             <Notice>Sua conta foi criada, mas o e-mail de confirmação não pôde ser enviado.</Notice>
           )}
-          <Link className={styles.submit} href={hasSession ? '/onboarding' : '/login'}>
-            {hasSession ? 'Continuar para o perfil' : 'Entrar na minha conta'}
+          <Link className={styles.submit} href={session ? '/onboarding' : '/login'}>
+            {session ? 'Continuar para o perfil' : 'Entrar na minha conta'}
             <ArrowRight size={17} aria-hidden="true" className={styles.arrow} />
           </Link>
         </div>
       )}
-      {configured && hasSession && <VerificationResendForm />}
+      {configured && session && !session.verified && <VerificationResendForm />}
     </AuthFormShell>
   );
 }

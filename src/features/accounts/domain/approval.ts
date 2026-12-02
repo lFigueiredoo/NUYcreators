@@ -31,6 +31,7 @@ export type CreatorApplicationPage = {
   items: CreatorApplication[];
   nextCursor: string | null;
   scanned: number;
+  unavailableCount: number;
 };
 
 /** Source of truth is the protected users row, never Account preferences. */
