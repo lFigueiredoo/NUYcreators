@@ -100,6 +100,11 @@ describe('destino de quem já está autenticado', () => {
     expect(signedInRoute(null, [], 'rejected')).toBe('/aguardando-aprovacao');
     expect(signedInRoute(concluded, ['admin'], 'pending_review')).toBe('/admin');
   });
+
+  it('leva uma creator excluída à situação da conta mesmo sem perfil', () => {
+    expect(signedInRoute(null, [], 'removed')).toBe('/aguardando-aprovacao');
+    expect(signedInRoute(concluded, [], 'removed')).toBe('/aguardando-aprovacao');
+  });
 });
 
 describe('motivo da recusa ao salvar o perfil', () => {

@@ -6,6 +6,7 @@ import {
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
+import { lockCreatorAccount } from '../../accounts/core/account-write';
 import { done, failure, requiresStaff, type CoreContext, type CoreResult } from './context';
 import { periodKey } from './ids';
 import { creditPoints } from './ledger';
@@ -183,6 +184,24 @@ export async function moderateSubmission(
         return failure('conflict');
 
       const ownerId = text(submission.userId);
+      if (input.decision === 'approve') {
+        const owner = await getTableRow(ctx.tables, {
+          databaseId: ctx.databaseId,
+          tableId: 'users',
+          rowId: ownerId,
+          transactionId: tx.transactionId,
+        }).catch((error: unknown) => {
+          if (isAbsent(error)) return null;
+          throw error;
+        });
+        if (owner?.status === 'removed' || (owner?.authUserId && owner.authUserId !== ownerId))
+          return failure('conflict');
+        if (owner?.authUserId === ownerId) {
+          const lockedOwner = await lockCreatorAccount(ctx, tx, ownerId);
+          if (lockedOwner.status === 'removed' || lockedOwner.authUserId !== ownerId)
+            return failure('conflict');
+        }
+      }
       const challengeId = text(submission.challengeId);
       const dailyActivityId = text(submission.dailyActivityId);
       const challenge = await getTableRow(ctx.tables, {

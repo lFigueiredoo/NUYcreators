@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
-export type AccountApprovalStatus = 'pending_review' | 'active' | 'rejected' | 'unavailable';
-export type ReviewedAccountStatus = Exclude<AccountApprovalStatus, 'unavailable'>;
+export type ReviewedAccountStatus = 'pending_review' | 'active' | 'rejected';
+export type AccountApprovalStatus = ReviewedAccountStatus | 'removed' | 'unavailable';
 
 export type ApplicationRecord = {
   userId: string;
@@ -36,7 +36,10 @@ export type CreatorApplicationPage = {
 
 /** Source of truth is the protected users row, never Account preferences. */
 export function accountApprovalStatus(value: unknown): AccountApprovalStatus {
-  return value === 'active' || value === 'pending_review' || value === 'rejected'
+  return value === 'active' ||
+    value === 'pending_review' ||
+    value === 'rejected' ||
+    value === 'removed'
     ? value
     : 'unavailable';
 }
@@ -74,7 +77,7 @@ export function parseApprovalRecord(
     if (expectedUserId && data.userId !== expectedUserId) return null;
     if (row.key !== approvalKey(data.userId)) return null;
     const status = accountApprovalStatus(data.status);
-    if (status === 'unavailable') return null;
+    if (status === 'unavailable' || status === 'removed') return null;
     if (
       typeof data.name !== 'string' ||
       typeof data.email !== 'string' ||

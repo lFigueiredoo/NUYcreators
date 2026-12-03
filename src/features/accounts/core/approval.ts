@@ -30,6 +30,7 @@ import {
   type CreatorApplicationPage,
   type ReviewedAccountStatus,
 } from '../domain/approval';
+import { lockCreatorAccount } from './account-write';
 
 const PAGE_SIZE = 50;
 const SCAN_PAGE = 100;
@@ -183,6 +184,8 @@ export async function reviewCreatorApplication(
     if (status !== input.expectedStatus || !['pending_review', 'rejected'].includes(status))
       return failure('conflict');
     if (status === 'rejected' && input.decision === 'reject') return failure('conflict');
+    const locked = await lockCreatorAccount(ctx, tx, userId);
+    if (locked.status !== status) return failure('conflict');
     const [profile, priorRow] = await Promise.all([
       optionalRow(ctx, 'profiles', userId, tx.transactionId),
       optionalRow(ctx, 'platform_settings', approvalRowId(userId), tx.transactionId),
@@ -202,7 +205,7 @@ export async function reviewCreatorApplication(
       userId,
       name: prior?.name ?? text(profile?.name),
       email: prior?.email ?? '',
-      requestedAt: prior?.requestedAt ?? text(current.$createdAt),
+      requestedAt: prior?.requestedAt ?? text(locked.$createdAt),
       revision: prior?.revision ?? null,
       status: next,
       reviewedAt: ctx.now.toISOString(),
@@ -261,7 +264,7 @@ async function applicationItem(
   const userId = text(user.$id);
   if (!validId(userId) || user.authUserId !== userId) return null;
   const status = accountApprovalStatus(user.status);
-  if (status === 'unavailable') return null;
+  if (status === 'unavailable' || status === 'removed') return null;
   const record = parseApprovalRecord(applicationRow, userId);
   if (applicationRow && !record) return 'invalid_metadata';
   // Do not read profiles or social links for legacy active accounts.

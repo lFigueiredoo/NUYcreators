@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, Trophy } from 'lucide-react';
+import { topFivePrizes } from '@/features/regulation/top-prizes';
 import { plural } from '../domain/format';
 import { formatPoints } from '../domain/points';
 import type { RankingView } from '../services/ranking';
@@ -24,6 +25,36 @@ function RankingEmpty({ periodLabel }: { periodLabel: string }) {
         </Link>
       }
     />
+  );
+}
+
+function MonthlyPrizes() {
+  return (
+    <section className={styles.block} aria-labelledby="ranking-monthly-prizes">
+      <h2 id="ranking-monthly-prizes" className={styles.blockTitle}>
+        Premiação mensal do Top 5
+      </h2>
+      <p className={styles.rankPrizeNote}>Proposta sujeita ao Regulamento definitivo.</p>
+      <ol className={styles.rankList} role="list">
+        {topFivePrizes.map((prize) => (
+          <li key={prize.place} className={styles.rankItem}>
+            <span className={styles.rankPosition} aria-hidden="true">
+              {prize.place}
+            </span>
+            <span className={styles.visuallyHidden}>{prize.label}</span>
+            <div className={styles.rankPrize}>
+              <strong>{prize.reward}</strong>
+              <small>{prize.detail}</small>
+            </div>
+          </li>
+        ))}
+      </ol>
+      <p className={styles.footNote}>
+        <Link href="/app/regulamento#premiacao" className={styles.blockLink}>
+          Ver premiação no Regulamento
+        </Link>
+      </p>
+    </section>
   );
 }
 
@@ -161,6 +192,8 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
           o seu e-mail, telefone e endereço ficam só no seu perfil.
         </p>
       ) : null}
+
+      <MonthlyPrizes />
     </>
   );
 }

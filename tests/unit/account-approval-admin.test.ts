@@ -5,6 +5,8 @@ const mocks = vi.hoisted(() => ({
   configured: true,
   requireStaff: vi.fn(),
   review: vi.fn(),
+  remove: vi.fn(),
+  memberships: vi.fn(),
   opsTables: vi.fn(),
   revalidate: vi.fn(),
   redirect: vi.fn(),
@@ -12,12 +14,23 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ origin: mocks.origin }),
+  cookies: async () => ({ get: () => ({ value: 'admin-session' }) }),
+}));
+vi.mock('node-appwrite', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('node-appwrite')>()),
+  Teams: class {
+    listMemberships = mocks.memberships;
+  },
 }));
 vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }));
 vi.mock('next/navigation', () => ({ redirect: mocks.redirect }));
 vi.mock('../../src/lib/security/authorization', () => ({ requireStaff: mocks.requireStaff }));
 vi.mock('../../src/lib/env/server', () => ({
-  getEnvironment: () => ({ APP_URL: 'https://nuy.example' }),
+  getEnvironment: () => ({ APP_URL: 'https://nuy.example', APPWRITE_ADMIN_TEAM_ID: 'nuy-admins' }),
+}));
+vi.mock('../../src/lib/appwrite/server', () => ({
+  SESSION_COOKIE: 'nuy-session',
+  sessionClient: () => ({}),
 }));
 vi.mock('../../src/lib/appwrite/data', () => ({
   databaseId: () => 'nuy-creators',
@@ -28,8 +41,14 @@ vi.mock('../../src/features/accounts/core/approval', () => ({
   reviewCreatorApplication: mocks.review,
   loadCreatorApplications: vi.fn(),
 }));
+vi.mock('../../src/features/accounts/core/removal', () => ({
+  removeCreator: mocks.remove,
+}));
 
-import { reviewCreatorApplicationAction } from '../../src/features/accounts/services/actions';
+import {
+  removeCreatorAction,
+  reviewCreatorApplicationAction,
+} from '../../src/features/accounts/services/actions';
 
 function form(values: Record<string, string> = {}) {
   const data = new FormData();
@@ -50,8 +69,44 @@ beforeEach(() => {
   mocks.requireStaff.mockResolvedValue({ user: { $id: 'admin-confirmado' }, roles: ['admin'] });
   mocks.opsTables.mockReturnValue({});
   mocks.review.mockResolvedValue({ ok: true, value: { userId: 'creator.1', status: 'active' } });
+  mocks.remove.mockResolvedValue({ ok: true, value: { userId: 'creator.1' } });
+  mocks.memberships.mockResolvedValue({ total: 0, memberships: [] });
   mocks.redirect.mockImplementation((url: string) => {
     throw new Error(`redirect:${url}`);
+  });
+});
+
+describe('action administrativa de exclusão de creator', () => {
+  it('exige confirmação explícita mesmo quando a action recebe o POST diretamente', async () => {
+    await expect(removeCreatorAction({ message: '' }, form())).resolves.toMatchObject({
+      message: expect.stringContaining('Marque a confirmação'),
+    });
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('bloqueia uma conta da equipe e segura a escrita se a lista não está disponível', async () => {
+    const data = form({ confirmRemoval: 'yes' });
+    mocks.memberships.mockResolvedValueOnce({ total: 1, memberships: [{ userId: '' }] });
+    await expect(removeCreatorAction({ message: '' }, data)).resolves.toMatchObject({
+      message: expect.stringContaining('Contas da equipe'),
+    });
+    mocks.memberships.mockRejectedValueOnce({ code: 503 });
+    await expect(removeCreatorAction({ message: '' }, data)).resolves.toMatchObject({
+      message: expect.stringContaining('Não foi possível confirmar'),
+    });
+    expect(mocks.requireStaff).toHaveBeenCalledWith('review-creators');
+    expect(mocks.remove).not.toHaveBeenCalled();
+  });
+
+  it('usa a identidade da sessão e redireciona para o histórico após a escrita', async () => {
+    await expect(
+      removeCreatorAction({ message: '' }, form({ confirmRemoval: 'yes', actorId: 'outro' })),
+    ).rejects.toThrow('redirect:/admin/creators/creator.1');
+    expect(mocks.remove).toHaveBeenCalledWith(
+      expect.objectContaining({ actor: { userId: 'admin-confirmado', roles: ['admin'] } }),
+      'creator.1',
+    );
+    expect(mocks.revalidate).toHaveBeenCalledWith('/app/ranking');
   });
 });
 

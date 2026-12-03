@@ -14,7 +14,10 @@ export function ApprovalStatusRefresh({
   const statusChanged = useCallback(
     ({ status }: Record<string, unknown>) =>
       status !== currentStatus &&
-      (status === 'active' || status === 'rejected' || status === 'pending_review'),
+      (status === 'active' ||
+        status === 'rejected' ||
+        status === 'pending_review' ||
+        status === 'removed'),
     [currentStatus],
   );
   useAccountStatusRefresh('/api/auth/creator-approval', userId, statusChanged);

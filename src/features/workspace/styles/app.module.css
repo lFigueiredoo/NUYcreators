@@ -2566,6 +2566,20 @@
   color: var(--app-navy-soft);
 }
 
+.rankPrizeNote {
+  margin: var(--app-2) 0 var(--app-4);
+  color: var(--app-navy-soft);
+}
+.rankPrize {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.rankPrize small {
+  color: var(--app-navy-soft);
+  line-height: 1.5;
+}
+
 /* --------------------------------------------------------- notificações -- */
 
 .notifList {

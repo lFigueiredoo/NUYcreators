@@ -5,6 +5,7 @@ import {
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
+import { lockCreatorAccount } from '../../accounts/core/account-write';
 import { done, failure, requiresStaff, type CoreContext, type CoreResult } from './context';
 import { periodKey, rankingPeriodKey, rowId } from './ids';
 import { inTransaction } from './transaction';
@@ -35,9 +36,12 @@ export type RebuildResult = {
 
 const PAGE = 100;
 
-async function removeUnauthorizedRankingNames(ctx: CoreContext, transactionId: string) {
-  const [accounts, profiles, publicProfiles] = await Promise.all([
-    allRows(ctx, 'users', transactionId),
+async function removeUnauthorizedRankingNames(
+  ctx: CoreContext,
+  transactionId: string,
+  accounts: Row[],
+) {
+  const [profiles, publicProfiles] = await Promise.all([
     allRows(ctx, 'profiles', transactionId),
     allRows(ctx, 'public_creator_profiles', transactionId),
   ]);
@@ -105,7 +109,12 @@ export async function rebuildRanking(
     const transactionId = tx.transactionId;
     if (!transactionId) throw new Error('rebuild_transaction_missing');
     const totals = new Map<string, Map<string, { points: number; last: string }>>();
-    if (!input.period) await removeUnauthorizedRankingNames(ctx, transactionId);
+    const accounts = await allRows(ctx, 'users', transactionId);
+    const existingAccounts = new Map(accounts.map((row) => [row.$id, row]));
+    const removed = new Set(
+      accounts.filter((row) => row.status === 'removed').map((row) => row.$id),
+    );
+    if (!input.period) await removeUnauthorizedRankingNames(ctx, transactionId, accounts);
     const ledger = await allRows(ctx, 'point_transactions', transactionId);
     const submissions = await allRows(ctx, 'challenge_submissions', transactionId);
     const submissionCampaigns = new Map<string, string>();
@@ -137,7 +146,8 @@ export async function rebuildRanking(
       if (delta <= 0) continue;
       const createdAt = typeof row.createdAt === 'string' ? new Date(row.createdAt) : null;
       const userId = typeof row.userId === 'string' ? row.userId : '';
-      if (!createdAt || Number.isNaN(createdAt.getTime()) || !userId) continue;
+      if (!createdAt || Number.isNaN(createdAt.getTime()) || !userId || removed.has(userId))
+        continue;
       const key = periodKey(createdAt, rankingTimeZone);
       if (input.period && key !== input.period) continue;
       const campaignId =
@@ -176,6 +186,17 @@ export async function rebuildRanking(
     const projected = await allRows(ctx, 'ranking_entries', transactionId);
     const existingByPeriod = new Map<string, Row[]>();
     for (const row of projected) {
+      if (typeof row.userId === 'string' && removed.has(row.userId)) {
+        if (!input.period || (!row.campaignId && row.periodKey === input.period)) {
+          await ctx.tables.deleteRow({
+            databaseId: ctx.databaseId,
+            tableId: 'ranking_entries',
+            rowId: String(row.$id),
+            transactionId,
+          });
+        }
+        continue;
+      }
       const campaignId =
         typeof row.campaignId === 'string' && row.campaignId ? row.campaignId : null;
       const period = typeof row.periodKey === 'string' ? row.periodKey : '';
@@ -240,7 +261,14 @@ export async function rebuildRanking(
             data,
             transactionId,
           });
-        else
+        else {
+          if (existingAccounts.get(userId)?.authUserId === userId) {
+            const owner = await lockCreatorAccount(ctx, tx, userId);
+            if (owner.status === 'removed' || owner.authUserId !== userId) {
+              perUser.delete(userId);
+              continue;
+            }
+          }
           await createTableRow(ctx.tables, {
             databaseId: ctx.databaseId,
             tableId: 'ranking_entries',
@@ -249,6 +277,7 @@ export async function rebuildRanking(
             permissions: [Permission.read(Role.users())],
             transactionId,
           });
+        }
       }
       periods.push({
         periodKey: period,

@@ -11,6 +11,7 @@ import {
 } from '../../../lib/appwrite/data/contract';
 import { rankingTimeZone } from '../domain/ranking';
 import { ledgerPointType } from '../domain/points';
+import { accountApprovalStatus } from '../../accounts/domain/approval';
 import { instantIn } from './catalog';
 import { done, failure, requiresStaff, type CoreContext, type CoreResult } from './context';
 import { rowId } from './ids';
@@ -441,7 +442,8 @@ export async function saveDailyActivity(
     draft.dailyLimit > DAILY_INTEGER_MAX ||
     (activityId &&
       (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/.test(activityId) ||
-        !Number.isInteger(expectedVersion) || expectedVersion < 0))
+        !Number.isInteger(expectedVersion) ||
+        expectedVersion < 0))
   )
     return failure('invalid');
   const id = activityId || rowId('daily', name.toLowerCase());
@@ -456,7 +458,12 @@ export async function saveDailyActivity(
     updatedAt: ctx.now.toISOString(),
   };
   return inTransaction(ctx, async ({ transactionId }) => {
-    const row = { databaseId: ctx.databaseId, tableId: 'daily_activities', rowId: id, transactionId };
+    const row = {
+      databaseId: ctx.databaseId,
+      tableId: 'daily_activities',
+      rowId: id,
+      transactionId,
+    };
     const permissions = draft.active ? [Permission.read(Role.users())] : [];
     if (activityId) {
       const existing = await getTableRow(ctx.tables, row).catch((error: unknown) => {
@@ -712,7 +719,10 @@ async function describe(ctx: CoreContext, rows: Row[]): Promise<AdminSubmission[
   const activities = new Map<string, string>();
   const challengeIds = [
     ...new Set(
-      rows.filter((row) => !row.dailyActivityId).map((row) => text(row.challengeId)).filter(Boolean),
+      rows
+        .filter((row) => !row.dailyActivityId)
+        .map((row) => text(row.challengeId))
+        .filter(Boolean),
     ),
   ];
   const userIds = [...new Set(rows.map((row) => text(row.userId)).filter(Boolean))];
@@ -808,15 +818,43 @@ export async function adminCreators(
   const blocked = requiresStaff<{ items: CreatorSummary[]; sampled: boolean }>(ctx, 'view-audit');
   if (blocked) return blocked;
   const search = (input.search ?? '').trim().toLowerCase();
-  const profiles = await page(
-    ctx,
-    'profiles',
-    [Query.isNotNull('onboardingCompletedAt'), Query.orderDesc('onboardingCompletedAt')],
-    input.limit ?? PAGE,
-  );
+  const limit = Math.min(Math.max(input.limit ?? PAGE, 1), PAGE);
+  const visibleProfiles: Row[] = [];
+  const statusByUser = new Map<string, ReturnType<typeof accountApprovalStatus>>();
+  let cursor = '';
+  while (visibleProfiles.length < limit) {
+    const profiles = await page(ctx, 'profiles', [
+      Query.isNotNull('onboardingCompletedAt'),
+      Query.select(['$id', 'userId', 'name', 'city', 'state', 'niche', 'onboardingCompletedAt']),
+      Query.orderDesc('onboardingCompletedAt'),
+      Query.orderAsc('$id'),
+      ...(cursor ? [Query.cursorAfter(cursor)] : []),
+    ]);
+    if (!profiles.length) break;
+    const candidates = [...new Set(profiles.map((row) => text(row.userId)).filter(Boolean))];
+    const users = candidates.length
+      ? await page(ctx, 'users', [
+          Query.equal('$id', candidates),
+          Query.select(['$id', 'authUserId', 'status']),
+        ])
+      : [];
+    for (const user of users) {
+      if (user.$id === user.authUserId)
+        statusByUser.set(String(user.$id), accountApprovalStatus(user.status));
+    }
+    for (const profile of profiles) {
+      const userId = text(profile.userId);
+      if (userId && statusByUser.get(userId) !== 'removed') visibleProfiles.push(profile);
+      if (visibleProfiles.length === limit) break;
+    }
+    if (profiles.length < PAGE || visibleProfiles.length === limit) break;
+    const next = text(profiles.at(-1)?.$id);
+    if (!next || next === cursor) return failure('unavailable', true);
+    cursor = next;
+  }
   const levels = await page(ctx, 'creator_levels', [], PAGE);
   const levelNames = new Map(levels.map((row) => [String(row.$id), text(row.name)]));
-  const userIds = [...new Set(profiles.map((row) => text(row.userId)).filter(Boolean))];
+  const userIds = [...new Set(visibleProfiles.map((row) => text(row.userId)).filter(Boolean))];
   // A página de perfis contém as creators mais recentes; a primeira página
   // global de contas pode conter apenas pessoas antigas e produzir saldo zero.
   const accounts = userIds.length
@@ -839,7 +877,7 @@ export async function adminCreators(
   };
   const participationCount = counts(participations.rows);
   const submissionCount = counts(submissions.rows);
-  const items = profiles
+  const items = visibleProfiles
     .filter((row) => {
       if (!search) return true;
       const haystack = `${text(row.name)} ${text(row.city)} ${text(row.niche)}`.toLowerCase();
@@ -858,7 +896,7 @@ export async function adminCreators(
         // cara de resposta, e zero aqui é informação, não ausência.
         availablePoints: integer(account?.availableBalance),
         journeyPoints: integer(account?.qualifyingPoints),
-        status: text(row.onboardingCompletedAt) ? 'active' : 'pending',
+        status: statusByUser.get(userId) ?? 'unavailable',
         onboardingCompletedAt: instant(row.onboardingCompletedAt),
         city: text(row.city),
         state: text(row.state),
@@ -882,7 +920,7 @@ export async function adminCreator(
   const profiles = await page(ctx, 'profiles', [Query.equal('userId', userId)], 1);
   const profile = profiles[0];
   if (!profile) return done(null);
-  const [accounts, levels, socials, participations, submissions, redemptions, ledger] =
+  const [accounts, levels, socials, participations, submissions, redemptions, ledger, users] =
     await Promise.all([
       page(ctx, 'point_accounts', [Query.equal('userId', userId)], 1),
       page(ctx, 'creator_levels', [], PAGE),
@@ -901,6 +939,7 @@ export async function adminCreator(
         [Query.equal('userId', userId), Query.orderDesc('createdAt')],
         PAGE,
       ),
+      page(ctx, 'users', [Query.equal('$id', userId)], 1),
     ]);
   const account = accounts[0];
   const levelNames = new Map(levels.map((row) => [String(row.$id), text(row.name)]));
@@ -916,7 +955,7 @@ export async function adminCreator(
     // Mesma tradução do resumo: coluna do schema → vocabulário da tela.
     availablePoints: integer(account?.availableBalance),
     journeyPoints: integer(account?.qualifyingPoints),
-    status: text(profile.onboardingCompletedAt) ? 'active' : 'pending',
+    status: accountApprovalStatus(users[0]?.authUserId === userId ? users[0].status : null),
     onboardingCompletedAt: instant(profile.onboardingCompletedAt),
     city: text(profile.city),
     state: text(profile.state),

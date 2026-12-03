@@ -7,6 +7,7 @@ import {
   reviewCreatorApplication,
 } from '../../src/features/accounts/core/approval';
 import { resubmitCreatorApplication } from '../../src/features/accounts/core/onboarding';
+import { removeCreator } from '../../src/features/accounts/core/removal';
 import {
   accountApprovalStatus,
   approvalKey,
@@ -30,6 +31,7 @@ function memory(seed: Record<string, Row[]> = {}) {
   const transactions = new Map<string, Store>();
   let sequence = 0;
   let rejectNextCommit = false;
+  let removeBeforeFirstAccountWrite: string | undefined;
   const store = (id?: string) => (id ? transactions.get(id)! : committed);
   const table = (name: string, id?: string) => {
     const current = store(id);
@@ -80,6 +82,20 @@ function memory(seed: Record<string, Row[]> = {}) {
       params: Params & { data?: Record<string, unknown>; permissions?: string[] },
     ) => {
       const target = table(params.tableId, params.transactionId);
+      if (
+        params.transactionId &&
+        params.tableId === 'users' &&
+        params.rowId === removeBeforeFirstAccountWrite
+      ) {
+        removeBeforeFirstAccountWrite = undefined;
+        const current = table('users').get(params.rowId);
+        if (current) {
+          const removed = { ...current, status: 'removed' };
+          table('users').set(params.rowId, removed);
+          // A primeira escrita observa a remoção já confirmada, após a leitura original.
+          target.set(params.rowId, removed);
+        }
+      }
       if (!target.has(params.rowId)) throw Object.assign(new Error('not found'), { code: 404 });
       const row = {
         ...target.get(params.rowId)!,
@@ -125,6 +141,9 @@ function memory(seed: Record<string, Row[]> = {}) {
     rows: (name: string) => [...table(name).values()],
     failCommit: () => {
       rejectNextCommit = true;
+    },
+    removeOnFirstAccountWrite: (id: string) => {
+      removeBeforeFirstAccountWrite = id;
     },
   };
 }
@@ -192,6 +211,139 @@ const corrections: OnboardingInput = {
   youtube: '',
   terms: 'on',
 };
+
+describe('exclusão de creators do programa', () => {
+  function enrolled() {
+    return memory({
+      users: [user('active')],
+      profiles: [{ ...profile(), publicProfile: true }],
+      public_creator_profiles: [
+        { $id: USER, userId: USER, displayName: 'Ana Creator', $permissions: ['read("users")'] },
+      ],
+      ranking_entries: [
+        { $id: 'rank1', userId: USER, earnedPoints: 100, $permissions: ['read("users")'] },
+      ],
+      point_transactions: [{ $id: 'point1', userId: USER, amount: 100 }],
+      reward_redemptions: [{ $id: 'reward1', userId: USER, status: 'requested' }],
+    });
+  }
+
+  it('encerra a participação, oculta projeções e preserva o histórico em uma só operação', async () => {
+    const db = enrolled();
+    const admin = context(db, ['admin'], 'staff');
+    await expect(removeCreator(admin, USER)).resolves.toEqual({
+      ok: true,
+      value: { userId: USER },
+    });
+    expect(db.row('users', USER)?.status).toBe('removed');
+    expect(db.row('profiles', USER)).toMatchObject({ publicProfile: false, name: 'Ana Creator' });
+    expect(db.row('public_creator_profiles', USER)).toMatchObject({
+      displayName: '',
+      $permissions: [],
+    });
+    expect(db.row('ranking_entries', 'rank1')).toMatchObject({
+      earnedPoints: 100,
+      $permissions: [],
+    });
+    expect(db.row('point_transactions', 'point1')?.amount).toBe(100);
+    expect(db.row('reward_redemptions', 'reward1')?.status).toBe('requested');
+    expect(db.rows('audit_logs')).toHaveLength(1);
+    expect(db.rows('audit_logs')[0]).toMatchObject({ action: 'creator.removed', actorId: 'staff' });
+    await expect(removeCreator(admin, USER)).resolves.toMatchObject({ ok: true });
+    expect(db.rows('audit_logs')).toHaveLength(1);
+  });
+
+  it('impede a remoção pela própria creator, moderadores ou confirmação de uma identidade divergente', async () => {
+    const db = enrolled();
+    await expect(removeCreator(context(db, ['admin']), USER)).resolves.toMatchObject({
+      ok: false,
+      failure: { code: 'forbidden' },
+    });
+    await expect(removeCreator(context(db, ['moderator'], 'staff'), USER)).resolves.toMatchObject({
+      ok: false,
+      failure: { code: 'forbidden' },
+    });
+    const forged = memory({ users: [{ ...user('active'), authUserId: 'other' }] });
+    await expect(removeCreator(context(forged, ['admin'], 'staff'), USER)).resolves.toMatchObject({
+      ok: false,
+      failure: { code: 'forbidden' },
+    });
+    expect(db.row('users', USER)?.status).toBe('active');
+    expect(db.rows('audit_logs')).toHaveLength(0);
+  });
+
+  it('reverte o acesso e todas as projeções quando o commit falha', async () => {
+    const db = enrolled();
+    db.failCommit();
+    await expect(removeCreator(context(db, ['admin'], 'staff'), USER)).resolves.toMatchObject({
+      ok: false,
+      failure: { code: 'conflict' },
+    });
+    expect(db.row('users', USER)?.status).toBe('active');
+    expect(db.row('profiles', USER)?.publicProfile).toBe(true);
+    expect(db.row('public_creator_profiles', USER)?.displayName).toBe('Ana Creator');
+    expect(db.row('ranking_entries', 'rank1')?.$permissions).toEqual(['read("users")']);
+    expect(db.rows('audit_logs')).toHaveLength(0);
+  });
+
+  it('não reabre cadastro excluído por novo registro ou ação administrativa de aprovação', async () => {
+    const db = memory({ users: [user('removed')], profiles: [profile()] });
+    await expect(ensureCreatorApplication(context(db), request)).resolves.toEqual({
+      ok: true,
+      value: { userId: USER, status: 'removed' },
+    });
+    await expect(
+      reviewCreatorApplication(context(db, ['admin'], 'staff'), {
+        userId: USER,
+        decision: 'approve',
+        expectedStatus: 'pending_review',
+        panelUrl,
+      }),
+    ).resolves.toMatchObject({ ok: false, failure: { code: 'conflict' } });
+    await expect(
+      resubmitCreatorApplication(context(db), {
+        profile: corrections,
+        expectedRevision: null,
+        email: request.email,
+      }),
+    ).resolves.toMatchObject({ ok: false });
+    expect(db.row('users', USER)?.status).toBe('removed');
+    expect(db.rows('outbox_events')).toHaveLength(0);
+  });
+
+  it('não reativa pela aprovação uma conta excluída entre leitura e primeira escrita', async () => {
+    const db = memory({ users: [user()], profiles: [profile()] });
+    db.removeOnFirstAccountWrite(USER);
+    await expect(
+      reviewCreatorApplication(context(db, ['admin'], 'staff'), {
+        userId: USER,
+        decision: 'approve',
+        expectedStatus: 'pending_review',
+        panelUrl,
+      }),
+    ).resolves.toMatchObject({ ok: false, failure: { code: 'conflict' } });
+    expect(db.row('users', USER)?.status).toBe('removed');
+    expect(db.rows('outbox_events')).toHaveLength(0);
+  });
+
+  it('não reabre pelo reenvio uma conta excluída entre leitura e primeira escrita', async () => {
+    const db = memory({
+      users: [user('rejected')],
+      profiles: [profile()],
+      platform_settings: [application(USER, 'rejected')],
+    });
+    db.removeOnFirstAccountWrite(USER);
+    await expect(
+      resubmitCreatorApplication(context(db), {
+        profile: corrections,
+        expectedRevision: null,
+        email: request.email,
+      }),
+    ).resolves.toMatchObject({ ok: false, failure: { code: 'conflict' } });
+    expect(db.row('users', USER)?.status).toBe('removed');
+    expect(db.row('profiles', USER)?.name).toBe('Ana Creator');
+  });
+});
 
 describe('solicitação de cadastro', () => {
   it('cria pending_review para a identidade da sessão e guarda metadados privados', async () => {

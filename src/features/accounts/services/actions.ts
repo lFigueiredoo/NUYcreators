@@ -7,8 +7,9 @@ import { Functions } from 'node-appwrite';
 import { SESSION_COOKIE, sessionClient } from '@/lib/appwrite/server';
 import { getEnvironment } from '@/lib/env/server';
 import { reviewCreatorApplication } from '../core/approval';
+import { removeCreator } from '../core/removal';
 import { isApplicationRevision } from '../domain/approval';
-import { approvalAdministrationContext } from './admin';
+import { approvalAdministrationContext, creatorHasStaffMembership } from './admin';
 
 export type ApprovalReviewState = { message: string; success?: boolean };
 
@@ -98,4 +99,46 @@ export async function reviewCreatorApplicationAction(
   redirect(
     `/admin/aprovacoes?status=pending_review&resultado=${decision === 'approve' ? 'approved' : 'rejected'}`,
   );
+}
+
+export async function removeCreatorAction(
+  _previous: ApprovalReviewState,
+  data: FormData,
+): Promise<ApprovalReviewState> {
+  const origin = (await headers()).get('origin');
+  if (origin !== new URL(getEnvironment().APP_URL).origin)
+    return { message: 'Requisição não reconhecida. Recarregue a página e tente novamente.' };
+
+  const userId = field(data, 'userId');
+  if (!/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,35}$/.test(userId) || field(data, 'confirmRemoval') !== 'yes')
+    return { message: 'Marque a confirmação para excluir a creator do programa.' };
+  const ctx = await approvalAdministrationContext();
+  if (!ctx) return { message: 'A exclusão de creators está indisponível neste ambiente.' };
+
+  try {
+    if (userId === ctx.actor.userId || (await creatorHasStaffMembership(userId)))
+      return { message: 'Contas da equipe não podem ser excluídas por este formulário.' };
+    const result = await removeCreator(ctx, userId);
+    if (!result.ok)
+      return {
+        message:
+          result.failure.code === 'not_found'
+            ? 'A conta da creator não foi encontrada.'
+            : 'Não foi possível excluir a creator. Consulte o cadastro e tente novamente.',
+      };
+  } catch (error) {
+    console.error('[accounts:creator-removal] falha ao registrar exclusão', {
+      code: (error as { code?: unknown }).code ?? 0,
+    });
+    return {
+      message: 'Não foi possível confirmar a exclusão. Consulte o cadastro e tente novamente.',
+    };
+  }
+
+  revalidatePath('/admin/creators');
+  revalidatePath(`/admin/creators/${encodeURIComponent(userId)}`);
+  revalidatePath('/admin/aprovacoes');
+  revalidatePath('/app/ranking');
+  revalidatePath('/aguardando-aprovacao');
+  redirect(`/admin/creators/${encodeURIComponent(userId)}`);
 }

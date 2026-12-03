@@ -2,12 +2,15 @@ import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { ExecutionMethod, Functions } from 'node-appwrite';
-import { databaseId, operationsConfigured, opsTables } from '@/lib/appwrite/data';
+import { databaseId, getTableRow, operationsConfigured, opsTables } from '@/lib/appwrite/data';
+import { isAbsent } from '@/lib/appwrite/data/contract';
+import { lockCreatorAccount } from '@/features/accounts/core/account-write';
 import { SESSION_COOKIE, currentUser, sessionClient } from '@/lib/appwrite/server';
 import { getEnvironment } from '@/lib/env/server';
 import { sessionRoles } from '@/lib/security/authorization';
 import {
   done,
+  failure,
   inTransaction,
   markAllNotificationsRead,
   setNotificationRead,
@@ -327,7 +330,22 @@ export async function commandReadAllNotifications() {
 export async function commandUpdateProfile(input: ProfileInput) {
   const ctx = await workspaceContext();
   if (!ctx) return { ok: false as const, message: OPERATIONS_OFFLINE };
-  const result = await inTransaction(ctx, async ({ transactionId }) => {
+  const result = await inTransaction(ctx, async (tx) => {
+    const { transactionId } = tx;
+    if (!transactionId) return failure('unavailable', true);
+    const account = await getTableRow(ctx.tables, {
+      databaseId: ctx.databaseId,
+      tableId: 'users',
+      rowId: ctx.actor.userId,
+      transactionId,
+    }).catch((error: unknown) => {
+      if (isAbsent(error)) return null;
+      throw error;
+    });
+    if (account?.authUserId !== ctx.actor.userId || account.status !== 'active')
+      return failure('forbidden');
+    const locked = await lockCreatorAccount(ctx, tx, ctx.actor.userId);
+    if (locked.status !== 'active') return failure('forbidden');
     const profile = await updateOwnProfile(ctx, input, transactionId);
     if (!profile.ok) return profile;
     const projection = await syncPublicProfile(

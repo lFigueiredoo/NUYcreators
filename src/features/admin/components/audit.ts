@@ -25,6 +25,7 @@ const ACTIONS: Record<string, string> = {
   'submission.rejected': 'Envio recusado',
   'submission.revision_requested': 'Revisão solicitada',
   'submission.pending': 'Envio reaberto para análise',
+  'creator.removed': 'Creator excluída do programa',
   'points.credited': 'Pontos creditados',
   'points.debited': 'Pontos debitados',
 };
@@ -42,6 +43,7 @@ const ENTITIES: Record<string, string> = {
   point_accounts: 'saldo',
   reward_redemptions: 'resgate',
   profiles: 'perfil',
+  users: 'conta',
 };
 
 export function entityLabel(entityType: string) {

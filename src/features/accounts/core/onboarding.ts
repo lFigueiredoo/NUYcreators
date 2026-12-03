@@ -12,6 +12,7 @@ import {
   isApplicationRevision,
   parseApprovalRecord,
 } from '../domain/approval';
+import { lockCreatorAccount } from './account-write';
 
 export class CreatorOnboardingError extends Error {
   constructor(
@@ -92,20 +93,22 @@ export async function resubmitCreatorApplication(
     if (!account) return failure('not_found');
     if (account.authUserId !== userId) return failure('forbidden');
     if (account.status !== 'rejected') return failure('conflict');
-    const [prior, profile] = await Promise.all([
-      read('platform_settings', applicationId),
-      read('profiles', userId),
-    ]);
-    const application = parseApprovalRecord(prior, userId);
-    if (application?.status !== 'rejected' || application.revision !== input.expectedRevision)
-      return failure('conflict');
-    if (profile && profile.userId !== userId) return failure('forbidden');
-
-    const revision = randomUUID();
     try {
+      const locked = await lockCreatorAccount(ctx, tx, userId);
+      if (locked.status !== 'rejected') return failure('conflict');
+      const [prior, profile] = await Promise.all([
+        read('platform_settings', applicationId),
+        read('profiles', userId),
+      ]);
+      const application = parseApprovalRecord(prior, userId);
+      if (application?.status !== 'rejected' || application.revision !== input.expectedRevision)
+        return failure('conflict');
+      if (profile && profile.userId !== userId) return failure('forbidden');
+
+      const revision = randomUUID();
       await db.updateRow({
         ...row('users', userId),
-        data: { status: 'pending_review', ...creatorConsent(account, ctx.now) },
+        data: { status: 'pending_review', ...creatorConsent(locked, ctx.now) },
         permissions,
       });
       await persistCreatorProfileFields(ctx, input.profile, transactionId);

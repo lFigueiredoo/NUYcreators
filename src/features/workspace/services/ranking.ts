@@ -1,5 +1,6 @@
 import 'server-only';
 import { Query } from 'node-appwrite';
+import { databaseId, listTableRows, operationsConfigured, opsTables } from '@/lib/appwrite/data';
 import {
   periodKey,
   periodLabel,
@@ -55,6 +56,29 @@ function mapPublic(document: Document) {
 
 function isTestAccount(displayName: string) {
   return displayName.toLocaleLowerCase('pt-BR').includes('teste');
+}
+
+async function removedCreatorIds(candidates: string[]) {
+  const removed = new Set<string>();
+  if (!operationsConfigured()) return removed;
+  const ids = [...new Set(candidates.filter(Boolean))];
+  const tables = opsTables();
+  const database = databaseId();
+  for (let start = 0; start < ids.length; start += RANKING_LIMIT) {
+    const batch = ids.slice(start, start + RANKING_LIMIT);
+    const { rows } = await listTableRows(tables, {
+      databaseId: database,
+      tableId: 'users',
+      queries: [
+        Query.equal('$id', batch),
+        Query.select(['$id', 'status']),
+        Query.limit(batch.length),
+      ],
+    });
+    for (const row of rows)
+      if (row.status === 'removed' && typeof row.$id === 'string') removed.add(row.$id);
+  }
+  return removed;
 }
 
 /**
@@ -130,13 +154,34 @@ export async function loadRanking(
       own: null,
     };
 
+  // A ACL da projeção é revogada na exclusão. O status também protege a
+  // classificação de uma reconstrução que tenha iniciado antes desse commit.
+  const removed = await removedCreatorIds([
+    userId,
+    ...entries.items.map((entry) => entry.userId),
+    ...profiles.items.map((profile) => profile.userId),
+  ]).catch(() => null);
+  if (!removed)
+    return {
+      periodKey: key,
+      periodLabel: periodLabel(key),
+      campaignId: campaign.id,
+      campaignName: campaign.name,
+      campaigns: options,
+      entries: unavailable<RankingRow>(),
+      own: null,
+    };
+
   const names = new Map(
-    profiles.items.map((profile) => [profile.userId, profile.displayName.trim()]),
+    profiles.items
+      .filter((profile) => !removed.has(profile.userId))
+      .map((profile) => [profile.userId, profile.displayName.trim()]),
   );
   const pointsByUser = new Map<string, RankingEntry>();
   for (const entry of entries.items) {
     if (
       !entry.userId ||
+      removed.has(entry.userId) ||
       isTestAccount(names.get(entry.userId) ?? '') ||
       pointsByUser.has(entry.userId)
     )
@@ -158,7 +203,8 @@ export async function loadRanking(
   }
   const ranked = rankEntries([...pointsByUser.values()]);
   const own = positionOf(ranked, userId);
-  const foraDaJanela = own ? null : ownOutsideWindow(secret, campaign.id, userId);
+  const foraDaJanela =
+    own || removed.has(userId) ? null : ownOutsideWindow(secret, campaign.id, userId);
 
   return {
     periodKey: key,

@@ -1,15 +1,20 @@
 import { describe, expect, it } from 'vitest';
 import {
   creditPoints,
+  moderateSubmission,
   rebuildRanking,
   rowId,
   type CoreContext,
 } from '../../src/features/workspace/core';
+import { rankEntries } from '../../src/features/workspace/domain/ranking';
 
 type Row = Record<string, unknown> & { $id: string };
 type ParsedQuery = { method: string; attribute?: string; values?: unknown[] };
 
-function memoryTables(seed: Record<string, Row[]>) {
+function memoryTables(
+  seed: Record<string, Row[]>,
+  beforeUpdate?: (tableId: string, row: Row) => void,
+) {
   const store = new Map(
     Object.entries(seed).map(([table, rows]) => [
       table,
@@ -85,7 +90,9 @@ function memoryTables(seed: Record<string, Row[]>) {
       rowId: string;
       data: Row;
     }) => {
-      const row = { ...(table(tableId).get(id) ?? { $id: id }), ...data } as Row;
+      const existing = table(tableId).get(id) ?? { $id: id };
+      beforeUpdate?.(tableId, existing);
+      const row = { ...existing, ...data } as Row;
       return write(tableId, id, row);
     },
     incrementRowColumn: async ({
@@ -125,6 +132,133 @@ function context(tables: unknown): CoreContext {
     correlationId: 'unit-ranking-rebuild',
   };
 }
+
+describe('posição após aprovação de conteúdo', () => {
+  const campaignId = 'campaign-health';
+  const creator = 'creator-a';
+  const other = 'creator-b';
+  const entryId = (userId: string) => rowId('rank', campaignId, userId);
+  const creditId = rowId('ptx', 'submission.approved:pending-entry');
+
+  function fixture(status: string, removeBeforeStage = false) {
+    return memoryTables(
+      {
+        users: [{ $id: creator, authUserId: creator, status }],
+        challenges: [{ $id: 'challenge', campaignId, points: 15 }],
+        challenge_submissions: [
+          {
+            $id: 'pending-entry',
+            challengeId: 'challenge',
+            userId: creator,
+            status: 'pending',
+            revision: 1,
+          },
+        ],
+        ranking_entries: [
+          {
+            $id: entryId(creator),
+            userId: creator,
+            periodKey: `campaign:${campaignId}`,
+            campaignId,
+            earnedPoints: 10,
+          },
+          {
+            $id: entryId(other),
+            userId: other,
+            periodKey: `campaign:${campaignId}`,
+            campaignId,
+            earnedPoints: 20,
+          },
+        ],
+      },
+      (tableId, row) => {
+        if (removeBeforeStage && tableId === 'users') row.status = 'removed';
+      },
+    );
+  }
+
+  function positions(tables: ReturnType<typeof fixture>) {
+    return rankEntries(
+      [creator, other].map((userId) => ({
+        id: entryId(userId),
+        userId,
+        earnedPoints: Number(tables.row('ranking_entries', entryId(userId))?.earnedPoints),
+        lastEarnedAt: null,
+      })),
+    ).map(({ userId, position }) => [userId, position]);
+  }
+
+  it('troca a liderança assim que a aprovação grava o crédito da campanha', async () => {
+    const db = fixture('active');
+    expect(positions(db)).toEqual([
+      [other, 1],
+      [creator, 2],
+    ]);
+    expect(
+      await moderateSubmission(context(db.api), {
+        submissionId: 'pending-entry',
+        decision: 'approve',
+      }),
+    ).toMatchObject({ ok: true, value: { pointsAwarded: 15 } });
+    expect(positions(db)).toEqual([
+      [creator, 1],
+      [other, 2],
+    ]);
+    expect(db.row('point_transactions', creditId)?.rankingDelta).toBe(15);
+  });
+
+  it('não aprova nem pontua conteúdo pendente de uma conta excluída', async () => {
+    const db = fixture('removed');
+    expect(
+      await moderateSubmission(context(db.api), {
+        submissionId: 'pending-entry',
+        decision: 'approve',
+      }),
+    ).toMatchObject({ ok: false, failure: { code: 'conflict' } });
+    expect(db.row('challenge_submissions', 'pending-entry')?.status).toBe('pending');
+    expect(db.row('point_transactions', creditId)).toBeUndefined();
+    expect(db.row('ranking_entries', entryId(creator))?.earnedPoints).toBe(10);
+  });
+
+  it('respeita remoção confirmada entre a leitura e o início da moderação', async () => {
+    const db = fixture('active', true);
+    expect(
+      await moderateSubmission(context(db.api), {
+        submissionId: 'pending-entry',
+        decision: 'approve',
+      }),
+    ).toMatchObject({ ok: false, failure: { code: 'conflict' } });
+    expect(db.row('users', creator)?.status).toBe('removed');
+    expect(db.row('point_transactions', creditId)).toBeUndefined();
+  });
+
+  it('não restaura classificação anterior ao reconstruir o histórico', async () => {
+    const db = memoryTables({
+      users: [{ $id: creator, authUserId: creator, status: 'removed' }],
+      ranking_entries: [
+        {
+          $id: entryId(creator),
+          userId: creator,
+          campaignId,
+          periodKey: `campaign:${campaignId}`,
+          earnedPoints: 45,
+        },
+      ],
+      point_transactions: [
+        {
+          $id: 'history',
+          userId: creator,
+          campaignId,
+          rankingDelta: 45,
+          createdAt: '2026-11-03T12:00:00Z',
+        },
+      ],
+    });
+    expect((await rebuildRanking(context(db.api))).ok).toBe(true);
+    expect(db.row('ranking_entries', entryId(creator))).toBeUndefined();
+    expect(db.row('point_transactions', 'history')?.rankingDelta).toBe(45);
+  });
+});
 
 describe('rebuild completo do ranking', () => {
   it('pagina além de 2.000 lançamentos, usa o último crédito e remove órfãos', async () => {

@@ -15,10 +15,15 @@ import { sessionRoles } from '@/lib/security/authorization';
 import { CURRENT_LEGAL_CONSENT_VERSION } from '@/features/legal/versions';
 import type { OnboardingDraft } from '@/features/profiles/schemas/onboarding';
 import { ensureCreatorApplication } from '../core/approval';
-import { approvalRowId, parseApprovalRecord, type ApplicationRecord } from '../domain/approval';
+import {
+  accountApprovalStatus,
+  approvalRowId,
+  parseApprovalRecord,
+  type AccountApprovalStatus,
+  type ApplicationRecord,
+} from '../domain/approval';
 
-export type CreatorApprovalState =
-  'active' | 'pending_review' | 'rejected' | 'missing' | 'unavailable';
+export type CreatorApprovalState = AccountApprovalStatus | 'missing';
 
 /** A decisão é da linha privada de usuários, nunca de cookie ou preferências. */
 export async function currentAccountApproval(
@@ -32,9 +37,7 @@ export async function currentAccountApproval(
       rowId: userId,
     });
     if (row.authUserId !== userId) return 'unavailable';
-    if (row.status === 'active' || row.status === 'pending_review' || row.status === 'rejected')
-      return row.status;
-    return 'unavailable';
+    return accountApprovalStatus(row.status);
   } catch (error) {
     if ((error as { code?: number }).code === 404) return 'missing';
     console.error('[account:approval] consulta indisponível', {

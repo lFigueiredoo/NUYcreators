@@ -61,6 +61,7 @@ export default async function Onboarding({
   const secret = (await cookies()).get(SESSION_COOKIE)?.value;
   if (!secret) redirect('/login');
   const approval = await currentAccountApproval(secret, user.$id);
+  if (approval === 'removed') redirect('/aguardando-aprovacao');
   const correcting = (await searchParams).corrigir === '1';
   const application =
     correcting && approval === 'rejected' ? await ownCreatorApplication(secret, user.$id) : null;

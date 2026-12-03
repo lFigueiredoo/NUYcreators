@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  adminCreator,
   adminCreators,
   adminOverview,
   adminReport,
@@ -67,7 +68,10 @@ function memoryTables(tables: Record<string, Row[]>) {
           return true;
         }),
       );
-      return { total: filtered.length, rows: filtered.slice(offset, offset + (limit ?? 100)) };
+      const after = parsed.find((query) => query.method === 'cursorAfter')?.values?.[0];
+      const start =
+        typeof after === 'string' ? filtered.findIndex((row) => row.$id === after) + 1 : offset;
+      return { total: filtered.length, rows: filtered.slice(start, start + (limit ?? 100)) };
     },
   } as never;
 }
@@ -91,6 +95,49 @@ function context(
 }
 
 describe('saldos do diretório administrativo', () => {
+  it('continua a busca de creators ativas quando a primeira página inteira foi excluída', async () => {
+    const removed = Array.from({ length: 100 }, (_, index) => `removed-${index}`);
+    const ids = [...removed, 'active'];
+    const result = await adminCreators(
+      context({
+        users: ids.map((id) => ({
+          $id: id,
+          authUserId: id,
+          status: id === 'active' ? 'active' : 'removed',
+        })),
+        profiles: ids.map((id) => ({
+          $id: id,
+          userId: id,
+          name: id,
+          onboardingCompletedAt: NOW.toISOString(),
+        })),
+      }),
+    );
+    expect(result.ok && result.value.items.map((item) => item.userId)).toEqual(['active']);
+  });
+
+  it('oculta a creator excluída do diretório e mantém sua ficha histórica', async () => {
+    const ctx = context({
+      users: [
+        { $id: 'removed', authUserId: 'removed', status: 'removed' },
+        { $id: 'active', authUserId: 'active', status: 'active' },
+      ],
+      profiles: ['removed', 'active'].map((id) => ({
+        $id: id,
+        userId: id,
+        name: id,
+        onboardingCompletedAt: NOW.toISOString(),
+      })),
+      point_accounts: [{ $id: 'removed', userId: 'removed', availableBalance: 30 }],
+    });
+    const list = await adminCreators(ctx);
+    expect(list.ok && list.value.items.map((item) => item.userId)).toEqual(['active']);
+    await expect(adminCreator(ctx, { userId: 'removed' })).resolves.toMatchObject({
+      ok: true,
+      value: { status: 'removed', availablePoints: 30 },
+    });
+  });
+
   it('carrega a conta de uma creator recente mesmo depois de mais de 100 contas antigas', async () => {
     const result = await adminCreators(
       context({
@@ -287,9 +334,7 @@ describe('validação dos rascunhos do catálogo', () => {
 
   it('adiciona link obrigatório automaticamente em desafios de live', () => {
     const liveChallenge = withLiveRequirement({ ...challenge, platform: 'live', requirements: [] });
-    expect(liveChallenge.requirements).toEqual([
-      { type: 'link', required: true, configJson: '' },
-    ]);
+    expect(liveChallenge.requirements).toEqual([{ type: 'link', required: true, configJson: '' }]);
     expect(withLiveRequirement(liveChallenge)).toEqual(liveChallenge);
   });
 

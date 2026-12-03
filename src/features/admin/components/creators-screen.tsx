@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { CreatorRemovalForm } from '@/features/accounts/components/creator-removal-form';
 import { Pill } from '@/features/workspace/components/ui/pill';
 import { Block, ScreenHeader } from '@/features/workspace/components/ui/screen';
 import { EmptyState } from '@/features/workspace/components/ui/state';
@@ -135,8 +136,10 @@ export function CreatorsScreen({
 /** Ficha da creator: o que a equipe precisa para atender, e o ajuste de pontos. */
 export function CreatorDetailScreen({
   creator,
+  canRemove,
 }: {
   creator: AdminOutcome<{ item: CreatorDetail | null }>;
+  canRemove: boolean;
 }) {
   return (
     <Outcome result={creator} what="a ficha da creator">
@@ -155,14 +158,17 @@ export function CreatorDetailScreen({
             }
           />
         ) : (
-          <CreatorDetail creator={value.item} />
+          <CreatorDetail creator={value.item} canRemove={canRemove} />
         )
       }
     </Outcome>
   );
 }
 
-function CreatorDetail({ creator }: { creator: CreatorDetail }) {
+function CreatorDetail({ creator, canRemove }: { creator: CreatorDetail; canRemove: boolean }) {
+  const removed = creator.status === 'removed';
+  const eligibleForRemoval =
+    canRemove && ['active', 'pending_review', 'rejected'].includes(creator.status);
   return (
     <div className={styles.stack}>
       <ScreenHeader
@@ -178,6 +184,8 @@ function CreatorDetail({ creator }: { creator: CreatorDetail }) {
           </Link>
         }
       />
+
+      {removed ? <p role="status">Participação encerrada. Histórico da creator.</p> : null}
 
       <div className={styles.kpis}>
         <div className={styles.kpi}>
@@ -204,9 +212,16 @@ function CreatorDetail({ creator }: { creator: CreatorDetail }) {
 
       <div className={styles.cols}>
         <div className={styles.stack}>
-          <Block title="Ajuste de pontos">
-            <PointsAdjustForm userId={creator.userId} balance={creator.availablePoints} />
-          </Block>
+          {!removed ? (
+            <Block title="Ajuste de pontos">
+              <PointsAdjustForm userId={creator.userId} balance={creator.availablePoints} />
+            </Block>
+          ) : null}
+          {eligibleForRemoval ? (
+            <Block title="Excluir do programa">
+              <CreatorRemovalForm userId={creator.userId} />
+            </Block>
+          ) : null}
 
           <Block title="Extrato recente">
             {creator.ledger.length ? (
