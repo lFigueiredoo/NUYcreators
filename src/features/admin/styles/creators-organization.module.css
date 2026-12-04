@@ -1,0 +1,54 @@
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 8px 18px;
+}
+
+.toolbar .search {
+  flex: 1 1 320px;
+  max-width: 520px;
+  margin: 0;
+}
+
+.resultCount {
+  padding-bottom: 7px;
+  white-space: nowrap;
+}
+
+.directory {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+}
+
+.directory table .row td {
+  height: 64px;
+  vertical-align: middle;
+}
+
+.row:nth-child(even) {
+  background: color-mix(in srgb, var(--app-deep) 48%, var(--app-surface-soft));
+}
+
+.identity {
+  min-width: 185px;
+}
+
+.city {
+  display: block;
+  margin-top: 1px;
+  color: var(--app-navy-soft);
+  font-size: 0.8rem;
+}
+
+.directory table :is(th, td).numeric,
+.directory table :is(th, td).open {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.numeric {
+  font-variant-numeric: tabular-nums;
+}
