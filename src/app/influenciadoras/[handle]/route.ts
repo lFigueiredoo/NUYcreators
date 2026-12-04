@@ -11,8 +11,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ hand
     return new NextResponse(null, { status: 404 });
 
   const fileId = (await readInfluencerEntries()).find((entry) => entry.handle === handle)?.fileId;
-  const version = new URL(request.url).searchParams.get('v');
-  if (!fileId || (version !== null && version !== fileId))
+  const search = new URL(request.url).search;
+  if (!fileId || (search && search !== `?v=${encodeURIComponent(fileId)}`))
     return new NextResponse(null, { status: 404 });
 
   const file = await readMediaFile(fileId);

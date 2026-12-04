@@ -33,6 +33,9 @@ const config: NextConfig = {
     },
   },
   images: {
+    // Managed photos use the file ID to invalidate the optimized image cache.
+    // The route accepts only the current file ID for the requested profile.
+    localPatterns: [{ pathname: '/influenciadoras/*' }, { pathname: '/**', search: '' }],
     // Hero packshot is rendered at 90; as fotografias da landing pedem 88 —
     // sem o degrau na lista o Next serve em 75 e avisa no console a cada
     // imagem (o bitmap servido não era o pedido).
