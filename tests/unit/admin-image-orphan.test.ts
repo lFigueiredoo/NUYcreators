@@ -275,3 +275,20 @@ describe('nada sobe antes de a régua decidir', () => {
     expect(resultado.ok && resultado.fileId).toBe('arquivo-1');
   });
 });
+
+describe('fotos públicas da landing', () => {
+  it('recusa uma foto truncada antes de enviar, mesmo com assinatura PNG', async () => {
+    const result = await imageForForm({ file: capa(), keep: '', clear: false, landingPhoto: true });
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/ler a foto/) });
+    expect(arquivos.size).toBe(0);
+  });
+
+  it('recusa arquivo acima de 4 MB antes de enviar', async () => {
+    const file = new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'grande.png', {
+      type: 'image/png',
+    });
+    const result = await imageForForm({ file, keep: '', clear: false, landingPhoto: true });
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/4 MB/) });
+    expect(arquivos.size).toBe(0);
+  });
+});

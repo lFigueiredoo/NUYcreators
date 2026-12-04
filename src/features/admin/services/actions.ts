@@ -23,8 +23,12 @@ import {
   commandSaveReward,
 } from './console';
 import { discardUploaded, imageForForm, retireReplaced } from './media';
-import { changeInfluencerImage, readStoredInfluencers } from './influencers';
+import { changeInfluencerRoster, readStoredInfluencers } from './influencers';
 import { influencerByHandle } from '@/features/public-landing/influencers';
+import {
+  checkInfluencerChange,
+  normalizeInfluencerHandle,
+} from '@/features/public-landing/influencer-roster';
 import { operationsConfigured } from '@/lib/appwrite/data';
 
 /**
@@ -192,63 +196,90 @@ export async function challengeSaveAction(
   return { message: outcome.message, success: true };
 }
 
+function rosterError(code: string) {
+  if (code === 'duplicate_content') return 'Este perfil já aparece na landing.';
+  if (code === 'conflict') return 'A lista mudou. Recarregue a página antes de salvar.';
+  return 'Não foi possível confirmar a alteração. Recarregue a página e confira a lista.';
+}
+
 export async function influencerImageAction(
   _previous: FormState,
   data: FormData,
 ): Promise<FormState> {
   if (!(await allowedRequest())) return { message: DENIED };
   const { user, roles } = await requireStaff('manage-catalog');
-  const handle = field(data, 'handle');
-  const remove = field(data, 'remove') === 'true';
-  if (!influencerByHandle(handle))
-    return { message: 'Influencer não identificada. Recarregue a página.' };
   if (!operationsConfigured())
-    return { message: 'A edição de fotos está indisponível neste ambiente.' };
+    return { message: 'A edição de influenciadoras está indisponível neste ambiente.' };
+
+  const intent = field(data, 'intent');
+  if (intent !== 'add' && intent !== 'replace' && intent !== 'photo' && intent !== 'restore')
+    return { message: 'Ação não reconhecida.' };
+
+  const currentHandle = intent === 'add' ? '' : field(data, 'handle');
+  if (
+    intent !== 'add' &&
+    (!currentHandle || normalizeInfluencerHandle(currentHandle) !== currentHandle)
+  )
+    return { message: 'Influenciadora não identificada. Recarregue a página.' };
+
+  const editingProfile = intent === 'add' || intent === 'replace';
+  const handle = editingProfile
+    ? normalizeInfluencerHandle(field(data, 'newHandle'))
+    : currentHandle;
+  if (!handle) return { message: 'Informe um @ do Instagram com até 30 caracteres.' };
+  if (intent === 'replace' && handle === currentHandle)
+    return { message: 'Informe o @ da nova influenciadora.' };
+
+  const restore = intent === 'restore';
+  const expectedFileId = intent === 'add' ? '' : field(data, 'currentFileId');
+  if (restore && (!influencerByHandle(handle) || !expectedFileId))
+    return { message: 'Este perfil precisa manter uma foto na landing.' };
+
   const file = fileField(data, 'image');
-  if (!remove && !file) return { message: 'Escolha uma foto para salvar.' };
-  let currentFileId: string;
+  if (!restore && !file) return { message: 'Escolha uma foto para salvar.' };
+
+  const change = { currentHandle, expectedFileId, handle };
   try {
-    currentFileId =
-      (await readStoredInfluencers()).find((item) => item.handle === handle)?.fileId ?? '';
+    const conflict = checkInfluencerChange(await readStoredInfluencers(), change);
+    if (conflict) return { message: rosterError(conflict) };
   } catch {
-    return { message: 'Não foi possível consultar a foto atual. Tente novamente em instantes.' };
+    return { message: 'Não foi possível consultar a lista. Tente novamente em instantes.' };
   }
-  if (currentFileId !== field(data, 'currentFileId'))
-    return { message: 'Esta foto mudou. Recarregue a página antes de salvar.' };
+
   const image = await imageForForm({
-    file: remove ? null : file,
-    keep: currentFileId,
-    clear: remove,
+    file: restore ? null : file,
+    keep: expectedFileId,
+    clear: restore,
+    landingPhoto: true,
   });
   if (!image.ok) return { message: image.message };
+
   let persisted = false;
   try {
-    const result = await changeInfluencerImage(
+    const result = await changeInfluencerRoster(
       { userId: user.$id, roles },
-      handle,
-      currentFileId,
-      image.fileId,
+      { ...change, fileId: image.fileId },
     );
-    if (!result.ok)
-      return {
-        message:
-          result.failure.code === 'conflict'
-            ? 'Esta lista de fotos mudou. Recarregue a página antes de salvar.'
-            : 'Não foi possível confirmar a alteração da foto. Recarregue a página.',
-      };
+    if (!result.ok) return { message: rosterError(result.failure.code) };
     persisted = true;
   } catch {
-    return { message: 'Não foi possível confirmar a alteração da foto. Recarregue a página.' };
+    return { message: rosterError('unavailable') };
   } finally {
+    // Um commit sem resposta pode ter sido aplicado, então a conferência vale
+    // também para o arquivo recém-enviado antes de qualquer exclusão.
     if (!persisted) await retireReplaced(image.uploaded, '');
   }
+
   await retireReplaced(image.replaced, image.fileId);
   revalidatePath('/admin/influencers');
   revalidatePath('/');
-  return {
-    message: remove ? 'Foto removida da landing.' : 'Foto da influencer atualizada.',
-    success: true,
+  const messages = {
+    add: 'Influenciadora adicionada à landing.',
+    replace: 'Influenciadora substituída na landing.',
+    photo: 'Foto da influenciadora atualizada.',
+    restore: 'Foto padrão restaurada.',
   };
+  return { message: messages[intent], success: true };
 }
 
 export async function challengeStatusAction(

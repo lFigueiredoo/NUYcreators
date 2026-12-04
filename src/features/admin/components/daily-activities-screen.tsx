@@ -6,6 +6,7 @@ import type { AdminOutcome } from '../services/console';
 import { Block, ScreenHeader } from '@/features/workspace/components/ui/screen';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
+import layout from '../styles/daily-activities.module.css';
 
 export type DailyActivityFormState = { message: string; success?: boolean; formKey?: string };
 type SaveAction = (
@@ -160,84 +161,69 @@ export function DailyActivitiesScreen({
         kicker="Administração"
         title="Atividades diárias"
         intro="Crie tarefas simples para a comunidade enviar todos os dias. A equipe aprova cada envio antes de liberar os pontos."
+        action={
+          <a href="#criar-atividade" className={`${appStyles.button} ${appStyles.buttonPrimary}`}>
+            Criar atividade
+          </a>
+        }
       />
-      <div className={styles.dailyOverview}>
-        <div className={styles.dailyOverviewIntro}>
-          <span className={styles.dailySummaryLabel}>Visão rápida</span>
-          <strong>Seu quadro de tarefas</strong>
-          <p>Ativas aparecem para as creators na aba Desafios.</p>
-        </div>
-        <div className={styles.dailyMetric}>
-          <strong>{activeCount}</strong>
-          <span>ativas</span>
-        </div>
-        <div className={styles.dailyMetric}>
-          <strong>{pausedCount}</strong>
-          <span>pausadas</span>
-        </div>
-        <div className={styles.dailyMetric}>
-          <strong>{items.length}</strong>
-          <span>no total</span>
-        </div>
-      </div>
-      <Block title="Criar atividade" className={styles.dailyCreateBlock}>
-        <div className={styles.dailyCreateLayout}>
-          <div className={styles.dailyCreateIntro}>
-            <span className={styles.dailyCreateNumber}>01</span>
-            <h3>Uma tarefa por vez, bem explicada.</h3>
-            <p>
-              Dê um nome simples, explique o que deve aparecer e defina quantos envios valem no dia.
-              A creator verá exatamente essas informações antes de enviar.
-            </p>
-            <div className={styles.dailyCreateNote}>
-              <strong>Depois de publicar</strong>
-              <span>
-                Você ainda pode editar os dados ou pausar a atividade sem apagar o histórico.
-              </span>
-            </div>
-          </div>
-          <ActivityForm save={save} />
-        </div>
-      </Block>
-      <Block
-        title="Atividades cadastradas"
-        link={result.ok ? <span className={styles.counter}>{items.length} no total</span> : null}
-      >
+      {result.ok ? (
+        <ul className={layout.overview} aria-label="Resumo das atividades">
+          <li>
+            <strong>{activeCount}</strong> ativas
+          </li>
+          <li>
+            <strong>{pausedCount}</strong> pausadas
+          </li>
+          <li>
+            <strong>{items.length}</strong> no total
+          </li>
+        </ul>
+      ) : null}
+      <Block title="Atividades cadastradas">
         {!result.ok ? (
-          <p className={styles.dailyError}>{result.message}</p>
+          <p className={styles.dailyError} role="alert">
+            {result.message}
+          </p>
         ) : items.length === 0 ? (
           <div className={styles.dailyEmpty}>
-            <span className={styles.dailyEmptyMark}>+</span>
             <strong>Nenhuma atividade criada ainda</strong>
-            <p>
-              Comece pelo formulário acima. Uma boa tarefa tem nome curto, regra objetiva e um
-              limite claro.
-            </p>
+            <p>Use o formulário abaixo para cadastrar a primeira atividade.</p>
           </div>
         ) : (
-          <div className={styles.dailyList}>
+          <div className={layout.list}>
+            <div className={layout.columns} aria-hidden="true">
+              <span>Atividade</span>
+              <span>Plataforma</span>
+              <span>Estado</span>
+              <span>Pontos / envio</span>
+              <span>Limite diário</span>
+            </div>
             {items.map((item) => (
-              <details key={item.activityId} className={styles.dailyItem}>
-                <summary className={styles.dailyItemSummary}>
+              <details key={item.activityId} className={layout.item}>
+                <summary className={layout.summary}>
+                  <span className={`${styles.dailyItemTitle} ${layout.title}`}>
+                    <strong>{item.name}</strong>
+                    <small>{item.format}</small>
+                  </span>
+                  <span className={layout.platform}>{item.platform}</span>
                   <span
-                    className={`${styles.dailyStatus} ${item.active ? styles.dailyStatusActive : styles.dailyStatusPaused}`}
+                    className={`${styles.dailyStatus} ${layout.state} ${item.active ? styles.dailyStatusActive : styles.dailyStatusPaused}`}
                   >
                     {item.active ? 'Ativa' : 'Pausada'}
                   </span>
-                  <span className={styles.dailyItemTitle}>
-                    <strong>{item.name}</strong>
-                    <small>
-                      {item.platform} · {item.format}
-                    </small>
-                  </span>
-                  <span className={styles.dailyItemPoints}>
+                  <span className={`${styles.dailyItemPoints} ${layout.points}`}>
                     <strong>{item.points}</strong>
                     <small>pontos / envio</small>
                   </span>
-                  <span className={styles.dailyItemLimit}>
-                    até {item.dailyLimit} {item.dailyLimit === 1 ? 'envio' : 'envios'} por dia
+                  <span className={layout.limit}>
+                    até {item.dailyLimit} {item.dailyLimit === 1 ? 'envio' : 'envios'}
+                    <span className={layout.perDay}> por dia</span>
                   </span>
-                  <span className={styles.dailyEdit}>Editar</span>
+                  <span className={layout.edit} aria-hidden="true">
+                    <span>Editar</span>
+                    <span>Recolher</span>
+                  </span>
                 </summary>
                 <div className={styles.dailyEditPanel}>
                   <p className={styles.dailyEditIntro}>
@@ -250,6 +236,11 @@ export function DailyActivitiesScreen({
           </div>
         )}
       </Block>
+      <div id="criar-atividade" className={layout.createSection} tabIndex={-1}>
+        <Block title="Criar atividade">
+          <ActivityForm save={save} />
+        </Block>
+      </div>
     </div>
   );
 }

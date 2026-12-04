@@ -52,6 +52,8 @@ export const defaultInfluencers: readonly Influencer[] = [
 ];
 
 export const INFLUENCERS_SETTING_KEY = 'public_influencers';
+export const INFLUENCER_PHOTO_MAX_BYTES = 4 * 1024 * 1024;
+export const INFLUENCER_PHOTO_MAX_LABEL = '4 MB';
 
 export function managedInfluencerPhoto(handle: string, fileId: string) {
   return `/influenciadoras/${encodeURIComponent(handle)}?v=${encodeURIComponent(fileId)}`;

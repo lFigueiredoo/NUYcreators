@@ -4,6 +4,10 @@ import { databaseId, listTableRows, opsTables } from '@/lib/appwrite/data';
 import { createMediaFile, deleteMediaFile, mediaConfigured } from '@/lib/appwrite/media';
 import { mediaExtension, mediaIssue } from '@/features/workspace/domain/media';
 import { readStoredInfluencers } from './influencers';
+import {
+  INFLUENCER_PHOTO_MAX_BYTES,
+  INFLUENCER_PHOTO_MAX_LABEL,
+} from '@/features/public-landing/influencers';
 
 /**
  * A imagem do formulário de catálogo: subir, trocar, remover — e não deixar lixo.
@@ -45,6 +49,7 @@ export type ImageInput = {
   keep: string;
   /** Operador pediu para remover a imagem. */
   clear: boolean;
+  landingPhoto?: boolean;
 };
 
 export type ImageOutcome =
@@ -65,6 +70,9 @@ export async function imageForForm(input: ImageInput): Promise<ImageOutcome> {
         'Enviar imagem ainda não está ativo neste ambiente: o armazenamento não foi configurado. Nenhum arquivo foi enviado e nada foi gravado.',
     };
 
+  if (input.landingPhoto && input.file.size > INFLUENCER_PHOTO_MAX_BYTES)
+    return { ok: false, message: `Escolha uma foto de até ${INFLUENCER_PHOTO_MAX_LABEL}.` };
+
   const head = new Uint8Array(await input.file.slice(0, 16).arrayBuffer());
   const issue = mediaIssue({
     name: input.file.name,
@@ -75,6 +83,16 @@ export async function imageForForm(input: ImageInput): Promise<ImageOutcome> {
   if (issue) return { ok: false, message: issue };
 
   const bytes = await input.file.arrayBuffer();
+  if (input.landingPhoto) {
+    try {
+      const { default: sharp } = await import('sharp');
+      await sharp(Buffer.from(bytes), { limitInputPixels: 64_000_000, failOn: 'warning' })
+        .resize(64, 64, { fit: 'inside', withoutEnlargement: true })
+        .toBuffer();
+    } catch {
+      return { ok: false, message: 'Não foi possível ler a foto. Escolha outra imagem.' };
+    }
+  }
   try {
     const fileId = await createMediaFile({
       bytes,

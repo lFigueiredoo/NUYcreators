@@ -1,55 +1,29 @@
 import 'server-only';
-import { databaseId, getTableRow, opsTables } from '@/lib/appwrite/data';
+import { databaseId, getTableRow, operationsConfigured, opsTables } from '@/lib/appwrite/data';
 import { mediaConfigured } from '@/lib/appwrite/media';
-import { MEDIA_ID_PATTERN } from '@/features/workspace/domain/media';
-import {
-  defaultInfluencers,
-  INFLUENCERS_SETTING_KEY,
-  managedInfluencerPhoto,
-  type Influencer,
-} from '../influencers';
+import { defaultInfluencers, INFLUENCERS_SETTING_KEY, type Influencer } from '../influencers';
+import { influencerFromEntry, parseInfluencerRoster } from '../influencer-roster';
 
-export async function loadPublicInfluencers(): Promise<readonly Influencer[]> {
-  if (!process.env.APPWRITE_OPS_API_KEY) return defaultInfluencers;
-  try {
-    if (!mediaConfigured()) return defaultInfluencers;
-    const row = await getTableRow(opsTables(), {
-      databaseId: databaseId(),
-      tableId: 'platform_settings',
-      rowId: INFLUENCERS_SETTING_KEY,
-    });
-    const stored = parseStored(row.valueJson);
-    return defaultInfluencers.map((influencer) => {
-      const fileId = stored.find((item) => item.handle === influencer.handle)?.fileId;
-      return {
-        ...influencer,
-        fileId,
-        src: fileId ? managedInfluencerPhoto(influencer.handle, fileId) : influencer.src,
-      };
-    });
-  } catch (error) {
-    if ((error as { code?: number }).code !== 404)
-      console.warn('[influencers] configuração indisponível; usando imagens padrão.');
-    return defaultInfluencers;
-  }
+export async function readInfluencerEntries() {
+  if (!operationsConfigured()) return parseInfluencerRoster(null);
+
+  const row = await getTableRow(opsTables(), {
+    databaseId: databaseId(),
+    tableId: 'platform_settings',
+    rowId: INFLUENCERS_SETTING_KEY,
+  }).catch((error: unknown) => {
+    if ((error as { code?: number }).code === 404) return null;
+    throw error;
+  });
+  return parseInfluencerRoster(row?.valueJson);
 }
 
-function parseStored(value: unknown): Array<{ handle: string; fileId: string }> {
-  if (typeof value !== 'string') return [];
+export async function loadPublicInfluencers(): Promise<readonly Influencer[]> {
   try {
-    const parsed: unknown = JSON.parse(value);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is { handle: string; fileId: string } =>
-        typeof item === 'object' &&
-        item !== null &&
-        'handle' in item &&
-        'fileId' in item &&
-        typeof item.handle === 'string' &&
-        typeof item.fileId === 'string' &&
-        MEDIA_ID_PATTERN.test(item.fileId),
-    );
+    if (!mediaConfigured()) return defaultInfluencers;
+    return (await readInfluencerEntries()).map(influencerFromEntry);
   } catch {
-    return [];
+    console.warn('[influencers] configuração indisponível; usando imagens padrão.');
+    return defaultInfluencers;
   }
 }
