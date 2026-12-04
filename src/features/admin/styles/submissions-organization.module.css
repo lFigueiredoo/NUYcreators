@@ -1,0 +1,134 @@
+.filterPanel {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+  background: var(--app-warm);
+}
+
+.shortcuts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--adm-line);
+}
+
+.shortcut,
+.analyze {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  border: 1px solid var(--app-line-strong);
+  border-radius: 8px;
+  padding: 4px 8px;
+  background: var(--app-surface);
+  color: var(--app-navy);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.shortcut {
+  gap: 7px;
+  padding-inline: 12px;
+  font-size: 0.82rem;
+}
+
+.shortcut[aria-current='page'] {
+  border-color: color-mix(in srgb, var(--app-navy) 16%, var(--app-surface));
+  background: color-mix(in srgb, var(--app-navy) 8%, var(--app-surface));
+}
+
+.pendingShortcut {
+  border-color: color-mix(in srgb, var(--app-gold) 65%, var(--app-surface));
+  background: var(--app-gold-wash);
+  color: color-mix(in srgb, var(--app-gold-ink) 75%, var(--app-navy-strong));
+}
+
+.pendingShortcut[aria-current='page'] {
+  border-color: var(--app-gold-ink);
+  background: color-mix(in srgb, var(--app-gold) 25%, var(--app-warm));
+}
+
+.pendingShortcut::before {
+  inline-size: 7px;
+  block-size: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  content: '';
+}
+
+.shortcut:hover,
+.analyze:hover {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.shortcut:focus-visible,
+.analyze:focus-visible {
+  outline: 2px solid var(--app-navy);
+  outline-offset: 2px;
+}
+
+.filterPanel .fields {
+  gap: 12px;
+  margin: 0;
+}
+
+.fields .challengeField {
+  flex: 1.3 1 185px;
+}
+
+.fields .dateField {
+  min-width: 140px;
+  flex: 0.9 1 140px;
+}
+
+.filterActions {
+  min-height: 44px;
+}
+
+.results {
+  min-width: 0;
+}
+
+.results table .row td {
+  vertical-align: middle;
+}
+
+.row:nth-child(even) {
+  background: color-mix(in srgb, var(--app-deep) 48%, var(--app-warm));
+}
+
+.row[data-pending='true'] {
+  background: color-mix(in srgb, var(--app-gold) 10%, var(--app-warm));
+}
+
+.row[data-pending='true'] td:first-child {
+  box-shadow: inset 3px 0 var(--app-gold);
+}
+
+.row[data-pending='true'] .analyze {
+  border-color: var(--app-gold-ink);
+  background: color-mix(in srgb, var(--app-gold) 23%, var(--app-warm));
+  color: color-mix(in srgb, var(--app-gold-ink) 75%, var(--app-navy-strong));
+}
+
+.results table :is(th, td).revision,
+.results table :is(th, td).actionColumn {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.revision {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (pointer: coarse) {
+  .shortcut,
+  .analyze {
+    min-height: 44px;
+  }
+}
