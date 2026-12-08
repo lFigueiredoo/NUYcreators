@@ -37,6 +37,11 @@ export type Transaction = {
   referenceType: string | null;
 };
 
+/** Lançamentos antigos de ajuste negativo foram gravados com tipo de resgate. */
+export function ledgerPointType(type: string, referenceType: string | null): PointType {
+  return type === 'redeem' && referenceType === 'admin_adjustment' ? 'adjust' : type;
+}
+
 /** Sinal exibido no extrato. `adjust` pode vir negativo — o sinal vem do dado. */
 export function transactionSign(amount: number) {
   return amount > 0 ? 'credit' : amount < 0 ? 'debit' : 'neutral';

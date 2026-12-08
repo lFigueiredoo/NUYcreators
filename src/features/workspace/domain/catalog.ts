@@ -18,6 +18,7 @@
  * `published`. Duas palavras para o mesmo estado seriam uma armadilha para quem
  * for ler o banco depois.
  */
+import { deadlinePassed } from './format';
 import type { Tone } from './status';
 
 export const catalogStatuses = ['draft', 'published', 'closed'] as const;
@@ -69,6 +70,10 @@ const LIVE = ['published', 'active'];
 
 export function isLive(status: string) {
   return LIVE.includes(status);
+}
+
+export function challengeEnded(challenge: { status: string; endsAt: string }, now: Date) {
+  return challenge.status === 'closed' || deadlinePassed(challenge.endsAt, now);
 }
 
 /**

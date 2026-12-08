@@ -1,12 +1,14 @@
 import Link from 'next/link';
 import { Block, ScreenHeader } from '@/features/workspace/components/ui/screen';
 import { EmptyState } from '@/features/workspace/components/ui/state';
+import { Pill } from '@/features/workspace/components/ui/pill';
 import { Tabs } from '@/features/workspace/components/ui/tabs';
-import { catalogView, wallClockValue } from '@/features/workspace/domain/catalog';
+import { catalogView, isLive, wallClockValue } from '@/features/workspace/domain/catalog';
 import type { AuditEntry, CatalogReward } from '@/features/workspace/core';
 import type { AdminOutcome } from '../services/console';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
+import organization from '../styles/catalog-organization.module.css';
 import { CatalogTransitionForm, RewardForm, StockForm, type RewardFormValues } from './admin-forms';
 import { stampIn } from './format';
 import { AuditList } from './overview-screen';
@@ -26,6 +28,21 @@ export function parseRewardTab(value: string | string[] | undefined): RewardTab 
   return rewardTabs.find((tab) => tab.id === raw)?.id ?? 'all';
 }
 
+const rewardNumber = new Intl.NumberFormat('pt-BR');
+
+function rewardTypeLabel(type: string) {
+  if (type === 'product') return 'Produto';
+  if (type === 'experience') return 'Experiência';
+  return type;
+}
+
+function rewardStateView(status: string) {
+  const view = catalogView(status);
+  if (isLive(status)) return { ...view, label: 'Ativa' };
+  if (status === 'closed') return { ...view, label: 'Desativada' };
+  return view;
+}
+
 export function RewardsScreen({
   status,
   rewards,
@@ -33,12 +50,17 @@ export function RewardsScreen({
   status: RewardTab;
   rewards: AdminOutcome<{ items: CatalogReward[] }>;
 }) {
+  const listed = rewards.ok ? rewards.value.items.length : 0;
+  const outOfStock = rewards.ok
+    ? rewards.value.items.filter((reward) => reward.stock <= 0).length
+    : 0;
+
   return (
     <div className={styles.stack}>
       <ScreenHeader
         kicker="Administração"
         title="Recompensas"
-        intro="Rascunho não aparece no catálogo. Ativa aparece para quem tem saldo e estoque; desativada sai do ar sem invalidar resgate já feito."
+        intro="Acompanhe o estoque, os resgates e o custo de cada recompensa."
         action={
           <Link
             href="/admin/recompensas/nova"
@@ -48,12 +70,20 @@ export function RewardsScreen({
           </Link>
         }
       />
-      <Tabs
-        items={rewardTabs.map((tab) => ({ id: tab.id, label: tab.label }))}
-        current={status}
-        href={(id) => (id === 'all' ? '/admin/recompensas' : `/admin/recompensas?estado=${id}`)}
-        label="Estado da recompensa"
-      />
+      <div className={organization.toolbar}>
+        <Tabs
+          items={rewardTabs.map((tab) => ({ id: tab.id, label: tab.label }))}
+          current={status}
+          href={(id) => (id === 'all' ? '/admin/recompensas' : `/admin/recompensas?estado=${id}`)}
+          label="Estado da recompensa"
+        />
+        {listed > 0 ? (
+          <span className={organization.listCount}>
+            {rewardNumber.format(outOfStock)} sem estoque · {rewardNumber.format(listed)}{' '}
+            {listed === 1 ? 'recompensa listada' : 'recompensas listadas'}
+          </span>
+        ) : null}
+      </div>
       <Outcome result={rewards} what="a lista de recompensas">
         {(value) =>
           value.items.length === 0 ? (
@@ -63,7 +93,11 @@ export function RewardsScreen({
                   ? 'Nenhuma recompensa cadastrada'
                   : 'Nenhuma recompensa neste estado'
               }
-              text="Enquanto não houver recompensa ativa, a área das creators mostra o vazio dela — nada é preenchido com exemplo."
+              text={
+                status === 'all'
+                  ? 'Crie uma recompensa para incluí-la no catálogo.'
+                  : 'Consulte as outras abas para ver recompensas em outro estado.'
+              }
               action={
                 <Link
                   href="/admin/recompensas/nova"
@@ -74,63 +108,93 @@ export function RewardsScreen({
               }
             />
           ) : (
-            <Table
-              caption="Recompensas do catálogo"
-              head={
-                <>
-                  <th>Recompensa</th>
-                  <th>Tipo</th>
-                  <th>Estado</th>
-                  <th className={styles.tableNum}>Pontos</th>
-                  <th className={styles.tableNum}>Estoque</th>
-                  <th className={styles.tableNum}>Resgatadas</th>
-                  <th className={styles.tableNum}>Limite</th>
-                  <th>Janela</th>
-                  <th />
-                </>
-              }
-            >
-              {value.items.map((reward) => (
-                <tr key={reward.rewardId}>
-                  <td className={styles.tableWide}>
-                    <Link
-                      href={`/admin/recompensas/${reward.rewardId}`}
-                      className={styles.tableLink}
-                    >
-                      {reward.name}
-                    </Link>
-                  </td>
-                  <td>{reward.type}</td>
-                  <td>
-                    <StatusPill status={reward.status} />
-                  </td>
-                  <td className={styles.tableNum}>{reward.pointsCost}</td>
-                  <td className={styles.tableNum}>{reward.stock}</td>
-                  <td className={styles.tableNum}>{reward.redeemed}</td>
-                  <td className={styles.tableNum}>{reward.perUserLimit}</td>
-                  <td className={styles.tableNowrap}>
-                    {stampIn(reward.startsAt)}
-                    <br />
-                    <span className={styles.tableMuted}>até {stampIn(reward.endsAt)}</span>
-                  </td>
-                  <td className={styles.tableNowrap}>
-                    <Link
-                      href={`/admin/recompensas/${reward.rewardId}`}
-                      className={styles.tableLink}
-                    >
-                      Abrir
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </Table>
+            <div className={organization.catalogTable}>
+              <Table
+                caption="Recompensas do catálogo"
+                head={
+                  <>
+                    <th scope="col">Recompensa</th>
+                    <th scope="col">Estado</th>
+                    <th scope="col" className={organization.number}>
+                      Estoque
+                    </th>
+                    <th scope="col" className={organization.number}>
+                      Pontos
+                    </th>
+                    <th scope="col" className={organization.number}>
+                      Resgates
+                    </th>
+                    <th scope="col" className={organization.number}>
+                      Limite por creator
+                    </th>
+                    <th scope="col">Período</th>
+                    <th scope="col" className={organization.action}>
+                      Ficha
+                    </th>
+                  </>
+                }
+              >
+                {value.items.map((reward) => (
+                  <tr key={reward.rewardId}>
+                    <td className={organization.item}>
+                      <Link
+                        href={`/admin/recompensas/${reward.rewardId}`}
+                        className={styles.tableLink}
+                      >
+                        {reward.name}
+                      </Link>
+                      {reward.type ? (
+                        <small className={organization.itemDetail}>
+                          {rewardTypeLabel(reward.type)}
+                        </small>
+                      ) : null}
+                    </td>
+                    <td>
+                      <Pill view={rewardStateView(reward.status)} />
+                    </td>
+                    <td className={organization.number}>
+                      {reward.stock <= 0 ? (
+                        <strong className={organization.emptyStock}>
+                          {rewardNumber.format(reward.stock)} · Sem estoque
+                        </strong>
+                      ) : (
+                        <strong>{rewardNumber.format(reward.stock)}</strong>
+                      )}
+                    </td>
+                    <td className={organization.number}>
+                      {rewardNumber.format(reward.pointsCost)}
+                    </td>
+                    <td className={organization.number}>{rewardNumber.format(reward.redeemed)}</td>
+                    <td className={organization.number}>
+                      {rewardNumber.format(reward.perUserLimit)}
+                    </td>
+                    <td className={`${styles.tableNowrap} ${organization.period}`}>
+                      {stampIn(reward.startsAt)}
+                      <br />
+                      <span className={styles.tableMuted}>até {stampIn(reward.endsAt)}</span>
+                    </td>
+                    <td className={organization.action}>
+                      <Link
+                        href={`/admin/recompensas/${reward.rewardId}`}
+                        className={organization.actionButton}
+                      >
+                        Abrir
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+              <p className={organization.listNote}>
+                Limite por creator indica quantos resgates a mesma pessoa pode fazer. Desativar uma
+                recompensa preserva os resgates já feitos.
+                {listed >= 100
+                  ? ' A lista exibe até 100 recompensas, da data de início mais recente para a mais antiga.'
+                  : null}
+              </p>
+            </div>
           )
         }
       </Outcome>
-      <p className={styles.counter}>
-        A lista mostra as 100 recompensas com início mais recente. Estoque e contagem de resgates
-        são lidos do banco na hora — nenhum dos dois é recalculado aqui.
-      </p>
     </div>
   );
 }

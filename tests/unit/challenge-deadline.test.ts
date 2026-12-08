@@ -2,15 +2,28 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { deadlineLabel, deadlinePassed } from '../../src/features/workspace/domain/format';
-import type { ChallengeView } from '../../src/features/workspace/services/challenges';
+import { journeySummary } from '../../src/features/workspace/domain/points';
+import {
+  loadChallenges,
+  type ChallengeView,
+} from '../../src/features/workspace/services/challenges';
+import { listSession, loaded, type Document } from '../../src/features/workspace/services/read';
 
 vi.mock('@/features/academy/components/comments', () => ({ CommunityComments: () => null }));
+vi.mock('../../src/features/workspace/services/read', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../src/features/workspace/services/read')>()),
+  listSession: vi.fn(),
+}));
 vi.mock('../../src/features/workspace/components/core-forms', () => ({
   JoinChallengeForm: () => 'JOIN_ACTION',
   SubmitContentForm: () => 'SUBMIT_ACTION',
 }));
 
-import { ChallengeDetailScreen } from '../../src/features/workspace/components/challenges-screen';
+import {
+  ChallengeDetailScreen,
+  ChallengesScreen,
+} from '../../src/features/workspace/components/challenges-screen';
+import { DashboardData } from '../../src/features/workspace/components/dashboard-screen';
 
 const end = '2026-11-04T12:00:00.000Z';
 
@@ -60,6 +73,12 @@ function renderDetail(item: ChallengeView, now: Date) {
   );
 }
 
+function catalogRows(tables: Record<string, Document[]>) {
+  vi.mocked(listSession).mockImplementation(async (_secret, _scope, table, map) =>
+    loaded((tables[table] ?? []).map(map)),
+  );
+}
+
 describe('prazo dos desafios', () => {
   it('marca como encerrado imediatamente depois do instante final', () => {
     const after = new Date('2026-11-04T12:00:00.001Z');
@@ -82,6 +101,172 @@ describe('prazo dos desafios', () => {
     expect(available).not.toContain('JOIN_ACTION');
 
     const joined = renderDetail(challenge(true), after);
+    expect(joined).toContain('Novos envios não estão mais disponíveis');
+    expect(joined).not.toContain('SUBMIT_ACTION');
+  });
+
+  it('lista como disponíveis só os desafios publicados que ainda não encerraram', async () => {
+    const item = challenge();
+    const future = '2026-11-20T12:00:00.000Z';
+    catalogRows({
+      challenges: [
+        { ...item, $id: 'vencido' },
+        { ...item, $id: 'encerrado', status: 'closed', endsAt: future },
+        { ...item, $id: 'aberto', status: 'active', endsAt: future },
+        { ...item, $id: 'em-breve', startsAt: '2026-11-10T12:00:00.000Z', endsAt: future },
+      ],
+    });
+
+    const result = await loadChallenges('sessao', 'creator', new Date(end));
+    expect(result).toMatchObject({
+      state: 'ok',
+      items: [
+        { id: 'em-breve', bucket: 'available' },
+        { id: 'vencido', bucket: 'available' },
+        { id: 'aberto', bucket: 'available' },
+      ],
+    });
+
+    const after = await loadChallenges('sessao', 'creator', new Date('2026-11-04T12:00:00.001Z'));
+    expect(after).toMatchObject({
+      state: 'ok',
+      items: [
+        { id: 'em-breve', bucket: 'available' },
+        { id: 'aberto', bucket: 'available' },
+      ],
+    });
+  });
+
+  it('leva participações encerradas ao histórico e preserva envios pendentes em análise', async () => {
+    const item = challenge();
+    const participation = challenge(true).participation!;
+    const now = new Date('2026-11-05T12:00:00.000Z');
+    catalogRows({
+      challenges: [
+        {
+          ...item,
+          $id: 'challenge-1',
+          name: 'Encerrado pela equipe',
+          status: 'closed',
+          endsAt: '2026-11-20T12:00:00.000Z',
+        },
+        { ...item, $id: 'challenge-2', name: 'Com envio em análise' },
+        { ...item, $id: 'challenge-3', name: 'Vencido com revisão' },
+        { ...item, $id: 'challenge-4', name: 'Vencido sem envio' },
+      ],
+      challenge_participants: [
+        { ...participation, $id: participation.id, userId: 'creator' },
+        { ...participation, $id: 'part-4', challengeId: 'challenge-4', userId: 'creator' },
+      ],
+      challenge_submissions: [
+        {
+          $id: 'envio',
+          userId: 'creator',
+          challengeId: 'challenge-2',
+          status: 'pending',
+          submittedAt: '2026-11-03T12:00:00.000Z',
+          revision: 1,
+          platform: 'instagram',
+        },
+        {
+          $id: 'envio-3',
+          userId: 'creator',
+          challengeId: 'challenge-3',
+          status: 'revision_requested',
+          submittedAt: '2026-11-03T12:00:00.000Z',
+          revision: 1,
+          platform: 'instagram',
+        },
+      ],
+    });
+
+    const result = await loadChallenges('sessao', 'creator', now);
+    expect(result).toMatchObject({
+      state: 'ok',
+      items: [
+        { id: 'challenge-1', bucket: 'done' },
+        { id: 'challenge-2', bucket: 'in_review' },
+        { id: 'challenge-3', bucket: 'done' },
+        { id: 'challenge-4', bucket: 'done' },
+      ],
+    });
+    if (result.state !== 'ok') return;
+
+    const history = renderToStaticMarkup(
+      createElement(ChallengesScreen, { view: result.items, tab: 'done', now }),
+    );
+    expect(history).toContain('Histórico');
+    expect(history).toContain('Encerrado pela equipe');
+    expect(history).toContain('Vencido com revisão');
+    expect(history).toContain('Vencido sem envio');
+    expect(history).not.toContain('Com envio em análise');
+
+    const review = renderToStaticMarkup(
+      createElement(ChallengesScreen, { view: result.items, tab: 'in_review', now }),
+    );
+    expect(review).toContain('Com envio em análise');
+    expect(review).not.toContain('Encerrado pela equipe');
+  });
+
+  it('troca o convite para continuar pelo acompanhamento do envio pendente quando o prazo fecha', () => {
+    const item: ChallengeView = {
+      ...challenge(true),
+      bucket: 'in_review',
+      submission: {
+        id: 'envio',
+        challengeId: 'challenge-1',
+        status: 'pending',
+        submittedAt: '2026-11-03T12:00:00.000Z',
+        revision: 1,
+        url: null,
+        fileId: null,
+        platform: 'instagram',
+        moderationReason: null,
+      },
+    };
+    const dashboard = renderToStaticMarkup(
+      createElement(DashboardData, {
+        journey: {
+          accountState: 'ok',
+          summary: journeySummary(null),
+          levels: [],
+          progress: null,
+          transactions: loaded([]),
+        },
+        challenges: loaded([item]),
+        ranking: {
+          campaignId: null,
+          campaignName: null,
+          periodKey: '',
+          periodLabel: '',
+          campaigns: [],
+          entries: loaded([]),
+          own: null,
+        },
+        catalog: {
+          accountState: 'ok',
+          hasAccount: false,
+          balance: 0,
+          rewards: loaded([]),
+          redemptions: loaded([]),
+        },
+        now: new Date('2026-11-05T12:00:00.000Z'),
+      }),
+    );
+
+    expect(dashboard).not.toContain('Continuar participando');
+    expect(dashboard).not.toContain(item.name);
+    expect(dashboard).toContain('/app/desafios?aba=in_review');
+    expect(dashboard).toContain('1 desafio em análise');
+  });
+
+  it('bloqueia as ações no detalhe se o admin encerrar antes da data final', () => {
+    const before = new Date('2026-11-03T12:00:00.000Z');
+    const closed = renderDetail({ ...challenge(), status: 'closed' }, before);
+    expect(closed).toContain('Prazo encerrado');
+    expect(closed).not.toContain('JOIN_ACTION');
+
+    const joined = renderDetail({ ...challenge(true), status: 'closed' }, before);
     expect(joined).toContain('Novos envios não estão mais disponíveis');
     expect(joined).not.toContain('SUBMIT_ACTION');
   });

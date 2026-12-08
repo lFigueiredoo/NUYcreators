@@ -2,6 +2,7 @@
 import { ID, Functions } from 'node-appwrite';
 import { randomUUID } from 'node:crypto';
 import { cookies, headers } from 'next/headers';
+import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
 import {
   authConfigured,
@@ -21,8 +22,10 @@ import {
 } from '@/features/accounts/services/creator';
 import {
   CreatorOnboardingError,
+  resubmitCreatorApplication,
   savePendingCreatorProfile,
 } from '@/features/accounts/core/onboarding';
+import { isApplicationRevision } from '@/features/accounts/domain/approval';
 import { isAtLeastAge } from '@/features/profiles/domain/age';
 import { sessionRoles } from '@/lib/security/authorization';
 import type { AdminRole } from '@/lib/security/permissions';
@@ -34,7 +37,7 @@ import {
   verificationSchema,
 } from '../schemas/auth';
 import { onboardingSchema } from '@/features/profiles/schemas/onboarding';
-import { CURRENT_LEGAL_CONSENT_VERSION, CURRENT_TERMS_VERSION } from '@/features/legal/versions';
+import { CURRENT_TERMS_VERSION } from '@/features/legal/versions';
 import { signedInRoute } from './onboarding-gate';
 import { failureMessage, refusalMessage } from './onboarding-refusal';
 import {
@@ -48,6 +51,21 @@ import {
 } from './action-token';
 
 export type FormState = { message: string; success?: boolean };
+
+function logSignupFailure(step: 'account' | 'session' | 'application' | 'email', error?: unknown) {
+  const code = (error as { code?: unknown } | undefined)?.code;
+  // Appwrite pode incluir dados da conta no erro. Registre só a etapa e o status.
+  if (step === 'account' && code === 409) return;
+  console.error('[auth:signup] falha no cadastro', {
+    step,
+    code: typeof code === 'number' ? code : undefined,
+  });
+}
+
+function emailVerificationUrl() {
+  return new URL(VERIFICATION_TOKEN_PATH, getEnvironment().APP_URL).href;
+}
+
 async function allowedRequest() {
   try {
     const origin = (await headers()).get('origin');
@@ -110,12 +128,28 @@ export async function loginAction(_previous: FormState, form: FormData): Promise
   redirect(signedInRoute(profile, roles, approval));
 }
 export async function signupAction(_previous: FormState, form: FormData): Promise<FormState> {
-  if (!(await allowedRequest()) || !registrationConfigured() || !operationsConfigured())
+  if (!(await allowedRequest()))
+    return { message: 'Abra a página oficial de cadastro e tente novamente.' };
+  if (!registrationConfigured() || !operationsConfigured())
     return {
       message: 'O cadastro aguarda a conexão segura e a aprovação das políticas de participação.',
     };
   const parsed = signupSchema.safeParse(Object.fromEntries(form));
-  if (!parsed.success) return { message: 'Preencha os campos e aceite os termos para continuar.' };
+  if (!parsed.success) {
+    const messages = {
+      name: 'Informe um nome com pelo menos 2 caracteres.',
+      email: 'Confira o endereço de e-mail.',
+      password: 'Use uma senha de 8 a 256 caracteres.',
+      terms: 'Confirme a declaração de idade e o aceite dos documentos para continuar.',
+    };
+    const field = parsed.error.issues[0]?.path[0];
+    return {
+      message:
+        typeof field === 'string' && Object.hasOwn(messages, field)
+          ? messages[field as keyof typeof messages]
+          : 'Confira os campos do cadastro.',
+    };
+  }
   try {
     await createAccount().create({
       userId: ID.unique(),
@@ -123,28 +157,39 @@ export async function signupAction(_previous: FormState, form: FormData): Promis
       password: parsed.data.password,
       name: parsed.data.name,
     });
-    const session = await saveSession(parsed.data.email, parsed.data.password);
-    const account = createAccount(session.secret);
-    await account.updatePrefs({
-      prefs: {
-        acceptedTermsVersion: CURRENT_LEGAL_CONSENT_VERSION,
-        termsConsentAt: new Date().toISOString(),
-      },
-    });
-    // O pedido é privado e nasce antes de liberar qualquer participação.
-    // O status nunca é derivado de preferências que a própria conta pode editar.
-    if (!(await ensureCurrentCreatorApplication()))
-      throw new Error('creator_application_unavailable');
-    await account.createVerification({
-      url: `${getEnvironment().APP_URL}/verificar-email`,
-    });
-  } catch {
+  } catch (error) {
+    logSignupFailure('account', error);
     return {
       message:
-        'Não foi possível concluir. Se já criou sua conta, entre para reenviar a verificação.',
+        'Não foi possível criar a conta agora. Se você já tem conta, entre ou recupere sua senha.',
     };
   }
-  redirect('/verificar-email');
+
+  let session;
+  try {
+    session = await saveSession(parsed.data.email, parsed.data.password);
+  } catch (error) {
+    logSignupFailure('session', error);
+    return { message: 'Sua conta foi criada. Entre com sua senha para continuar o cadastro.' };
+  }
+  try {
+    // O pedido é privado e nasce antes de liberar qualquer participação.
+    // O status nunca é derivado de preferências que a própria conta pode editar.
+    if (!(await ensureCurrentCreatorApplication())) logSignupFailure('application');
+  } catch (error) {
+    logSignupFailure('application', error);
+  }
+
+  // Se a solicitação privada falhou, o perfil retoma a gravação após novo
+  // aceite. A conta continua bloqueada para participação até aprovação.
+  let sent = true;
+  try {
+    await createAccount(session.secret).createVerification({ url: emailVerificationUrl() });
+  } catch (error) {
+    logSignupFailure('email', error);
+    sent = false;
+  }
+  redirect(sent ? VERIFICATION_TOKEN_PATH : `${VERIFICATION_TOKEN_PATH}?envio=pendente`);
 }
 export async function recoveryAction(_previous: FormState, form: FormData): Promise<FormState> {
   if (!(await allowedRequest()) || !authConfigured())
@@ -154,7 +199,7 @@ export async function recoveryAction(_previous: FormState, form: FormData): Prom
   try {
     await createAccount().createRecovery({
       email: parsed.data.email,
-      url: `${getEnvironment().APP_URL}/redefinir-senha`,
+      url: new URL(RESET_TOKEN_PATH, getEnvironment().APP_URL).href,
     });
   } catch {
     /* Uniform response prevents account enumeration. */
@@ -164,6 +209,20 @@ export async function recoveryAction(_previous: FormState, form: FormData): Prom
     message: 'Se houver uma conta com esse email, você receberá as instruções de recuperação.',
   };
 }
+
+function recoveryPasswordError(error: unknown): string | null {
+  switch ((error as { type?: unknown } | null)?.type) {
+    case 'password_recently_used':
+      return 'Escolha uma senha diferente das suas senhas recentes.';
+    case 'password_personal_data':
+      return 'Escolha uma senha sem informações pessoais, como seu nome ou e-mail.';
+    case 'password_pwned':
+      return 'Esta senha apareceu em um vazamento de dados. Escolha outra senha.';
+    default:
+      return null;
+  }
+}
+
 export async function resetAction(_previous: FormState, form: FormData): Promise<FormState> {
   if (!(await allowedRequest()) || !authConfigured())
     return { message: 'A recuperação ainda não está disponível.' };
@@ -182,6 +241,8 @@ export async function resetAction(_previous: FormState, form: FormData): Promise
   try {
     await createAccount().updateRecovery(parsed.data);
   } catch (error) {
+    const passwordError = recoveryPasswordError(error);
+    if (passwordError) return { message: passwordError };
     if (definitiveActionTokenError(error)) {
       store.delete({ name: RESET_TOKEN_COOKIE, path: RESET_TOKEN_PATH });
       return { message: 'Link inválido ou expirado. Solicite outro email.' };
@@ -203,7 +264,11 @@ export async function verifyAction(_previous: FormState, _form: FormData): Promi
   const result = await verifyEmailToken(token);
   if (result.discardToken)
     store.delete({ name: VERIFICATION_TOKEN_COOKIE, path: VERIFICATION_TOKEN_PATH });
-  if (result.success) redirect('/onboarding?verification=verified');
+  if (result.success) {
+    const signedIn = await currentUser().catch(() => null);
+    if (signedIn?.$id === token?.userId) redirect('/onboarding?verification=verified');
+    return { success: true, message: result.message };
+  }
   return { message: result.message };
 }
 
@@ -226,18 +291,24 @@ async function verifyEmailToken(token: ActionToken | null): Promise<TokenAttempt
   }
   return { success: true, message: 'Email verificado.', discardToken: true };
 }
-export async function resendAction(): Promise<void> {
-  if (!(await allowedRequest()) || !authConfigured()) return;
+export async function resendAction(): Promise<FormState> {
+  if (!(await allowedRequest()) || !authConfigured())
+    return { message: 'O envio está indisponível agora. Tente novamente em instantes.' };
   const secret = (await cookies()).get(SESSION_COOKIE)?.value;
-  if (!secret) return;
+  if (!secret) return { message: 'Entre na sua conta para solicitar outro e-mail.' };
   try {
-    await createAccount(secret).createVerification({
-      url: `${getEnvironment().APP_URL}/verificar-email`,
-    });
-  } catch {
-    return;
+    const account = createAccount(secret);
+    const user = await account.get();
+    if (user.emailVerification)
+      return { success: true, message: 'Seu e-mail já está confirmado. Continue para o perfil.' };
+    await account.createVerification({ url: emailVerificationUrl() });
+  } catch (error) {
+    const code = (error as { code?: number }).code;
+    if (code === 401) return { message: 'Sua sessão expirou. Entre para solicitar outro e-mail.' };
+    if (code === 429) return { message: 'Aguarde alguns minutos antes de solicitar outro e-mail.' };
+    return { message: 'Não foi possível enviar o e-mail agora. Tente novamente em instantes.' };
   }
-  redirect('/onboarding?verification=sent');
+  return { success: true, message: 'Confira sua caixa de entrada e a pasta de spam.' };
 }
 export async function logoutAction(): Promise<void> {
   if (!(await allowedRequest())) return;
@@ -247,7 +318,8 @@ export async function logoutAction(): Promise<void> {
     try {
       await createAccount(secret).deleteSession({ sessionId: 'current' });
     } catch (error) {
-      if ((error as { code?: number }).code !== 401) throw error;
+      const code = (error as { code?: number }).code;
+      if (code !== 401) console.error('[auth:logout] sessão remota não revogada', { code });
     }
   }
   store.delete(SESSION_COOKIE);
@@ -258,6 +330,10 @@ export async function onboardingAction(_previous: FormState, form: FormData): Pr
   const env = getEnvironment();
   const parsed = onboardingSchema.safeParse(Object.fromEntries(form));
   if (!parsed.success) return { message: parsed.error.issues[0]?.message ?? 'Confira os dados.' };
+  const revisionField = form.get('applicationRevision');
+  const correcting = revisionField !== null;
+  if (correcting && revisionField !== '' && !isApplicationRevision(revisionField))
+    return { message: 'Atualize a página para carregar a versão atual do seu cadastro.' };
   if (env.NUY_TERMS_VERSION !== CURRENT_TERMS_VERSION || !env.NUY_MINIMUM_AGE)
     return {
       message: 'O salvamento do perfil aguarda a configuração das políticas de participação.',
@@ -272,19 +348,47 @@ export async function onboardingAction(_previous: FormState, form: FormData): Pr
     const secret = (await cookies()).get(SESSION_COOKIE)!.value;
     if ((await sessionRoles(secret, user.$id)).length)
       return { message: 'Use a área administrativa para gerenciar sua conta.' };
-    if ((await readOwnProfile(secret, user.$id))?.onboardingCompletedAt)
+    if (!correcting && (await readOwnProfile(secret, user.$id))?.onboardingCompletedAt)
       return {
         message: 'Seu perfil já está completo. Para alterá-lo, acesse Meu perfil no painel.',
       };
     let approval = await currentAccountApproval(secret, user.$id);
-    if (approval === 'missing') {
+    if (!correcting && approval === 'missing') {
       if (!(await ensureCurrentCreatorApplication()))
         return {
           message: 'Não foi possível registrar sua solicitação. Tente novamente em instantes.',
         };
       approval = await currentAccountApproval(secret, user.$id);
     }
-    if (approval === 'pending_review') {
+    if (correcting) {
+      if (approval !== 'rejected')
+        return { message: 'Seu cadastro mudou. Volte à situação do cadastro para conferir.' };
+      if (!operationsConfigured())
+        return { message: 'O reenvio do cadastro ainda não está disponível.' };
+      const result = await resubmitCreatorApplication(
+        {
+          tables: opsTables(),
+          databaseId: databaseId(),
+          actor: { userId: user.$id, roles: [] },
+          now: new Date(),
+          correlationId: randomUUID(),
+        },
+        {
+          profile: parsed.data,
+          expectedRevision: typeof revisionField === 'string' ? revisionField || null : null,
+          email: user.email,
+        },
+      );
+      if (!result.ok)
+        return {
+          message:
+            result.failure.code === 'conflict'
+              ? 'Seu cadastro mudou durante o envio. Volte à situação do cadastro para conferir.'
+              : 'Não foi possível reenviar o cadastro. Confira seus dados e tente novamente.',
+        };
+      revalidatePath('/admin/aprovacoes');
+      destination = '/aguardando-aprovacao';
+    } else if (approval === 'pending_review') {
       if (!operationsConfigured())
         return { message: 'O envio do cadastro para análise ainda não está disponível.' };
       await savePendingCreatorProfile(

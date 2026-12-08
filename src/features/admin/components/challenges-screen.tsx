@@ -1,12 +1,15 @@
 import Link from 'next/link';
+import { Pill } from '@/features/workspace/components/ui/pill';
 import { Block, ScreenHeader } from '@/features/workspace/components/ui/screen';
 import { EmptyState } from '@/features/workspace/components/ui/state';
 import { Tabs } from '@/features/workspace/components/ui/tabs';
-import { catalogView, wallClockValue } from '@/features/workspace/domain/catalog';
+import { catalogView, isLive, wallClockValue } from '@/features/workspace/domain/catalog';
+import { deadlinePassed, notStarted } from '@/features/workspace/domain/format';
 import type { CatalogChallenge, CatalogChallengeDetail } from '@/features/workspace/core';
 import type { AdminOutcome } from '../services/console';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
+import organization from '../styles/challenges-organization.module.css';
 import {
   CatalogTransitionForm,
   CatalogArchiveForm,
@@ -24,6 +27,7 @@ export const challengeTabs = [
   { id: 'live', label: 'Publicados' },
   { id: 'draft', label: 'Rascunhos' },
   { id: 'closed', label: 'Encerrados' },
+  { id: 'archived', label: 'Arquivados' },
 ] as const;
 
 export type ChallengeTab = (typeof challengeTabs)[number]['id'];
@@ -33,6 +37,21 @@ export function parseChallengeTab(value: string | string[] | undefined): Challen
   return challengeTabs.find((tab) => tab.id === raw)?.id ?? 'all';
 }
 
+const periodViews = {
+  scheduled: { label: 'Agendado', tone: 'progress' },
+  open: { label: 'Em andamento', tone: 'success' },
+  ended: { label: 'Prazo encerrado', tone: 'attention' },
+} as const;
+
+function ChallengePeriod({ challenge, now }: { challenge: CatalogChallenge; now: Date }) {
+  if (!isLive(challenge.status)) return '—';
+
+  if (deadlinePassed(challenge.endsAt, now)) return <Pill view={periodViews.ended} />;
+  if (notStarted(challenge.startsAt, now)) return <Pill view={periodViews.scheduled} />;
+
+  return <Pill view={periodViews.open} />;
+}
+
 export function ChallengesScreen({
   status,
   challenges,
@@ -40,12 +59,14 @@ export function ChallengesScreen({
   status: ChallengeTab;
   challenges: AdminOutcome<{ items: CatalogChallenge[] }>;
 }) {
+  const now = new Date();
+
   return (
     <div className={styles.stack}>
       <ScreenHeader
         kicker="Administração"
         title="Desafios"
-        intro="Rascunho fica visível só aqui. Publicado aparece para as creators dentro do período informado."
+        intro="Confira o estado de publicação e o prazo de cada desafio."
         action={
           <Link
             href="/admin/desafios/novo"
@@ -77,62 +98,75 @@ export function ChallengesScreen({
               }
             />
           ) : (
-            <Table
-              caption="Desafios do NUY Creators"
-              head={
-                <>
-                  <th>Desafio</th>
-                  <th>Estado</th>
-                  <th>Janela</th>
-                  <th className={styles.tableNum}>Pontos</th>
-                  <th className={styles.tableNum}>Participantes</th>
-                  <th>Campanha</th>
-                  <th />
-                </>
-              }
-            >
-              {value.items.map((challenge) => (
-                <tr key={challenge.challengeId}>
-                  <td className={styles.tableWide}>
-                    <Link
-                      href={`/admin/desafios/${challenge.challengeId}`}
-                      className={styles.tableLink}
-                    >
-                      {challenge.name}
-                    </Link>
-                    <span className={styles.tableMuted}> · /{challenge.slug}</span>
-                  </td>
-                  <td>
-                    <StatusPill status={challenge.status} />
-                  </td>
-                  <td className={styles.tableNowrap}>
-                    {stampIn(challenge.startsAt)}
-                    <br />
-                    <span className={styles.tableMuted}>até {stampIn(challenge.endsAt)}</span>
-                  </td>
-                  <td className={styles.tableNum}>{challenge.points}</td>
-                  <td className={styles.tableNum}>
-                    {challenge.participantCount}
-                    {challenge.participantLimit !== null ? ` / ${challenge.participantLimit}` : ''}
-                  </td>
-                  <td>{challenge.campaignName || <span className={styles.tableMuted}>—</span>}</td>
-                  <td className={styles.tableNowrap}>
-                    <Link
-                      href={`/admin/desafios/${challenge.challengeId}`}
-                      className={styles.tableLink}
-                    >
-                      Abrir
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </Table>
+            <div className={organization.list}>
+              <Table
+                caption="Desafios do NUY Creators"
+                head={
+                  <>
+                    <th scope="col">Desafio</th>
+                    <th scope="col">Estado</th>
+                    <th scope="col">Prazo atual</th>
+                    <th scope="col">Janela</th>
+                    <th scope="col" className={organization.numeric}>
+                      Pontos
+                    </th>
+                    <th scope="col" className={organization.numeric}>
+                      Participantes
+                    </th>
+                    <th scope="col">Campanha</th>
+                    <th scope="col" className={organization.open}>
+                      Ficha
+                    </th>
+                  </>
+                }
+              >
+                {value.items.map((challenge) => {
+                  const href = `/admin/desafios/${challenge.challengeId}`;
+
+                  return (
+                    <tr key={challenge.challengeId} className={organization.row}>
+                      <td className={organization.identity}>
+                        <Link href={href} className={styles.tableLink}>
+                          {challenge.name}
+                        </Link>
+                        <span className={organization.slug}>/{challenge.slug}</span>
+                      </td>
+                      <td>
+                        <StatusPill status={challenge.status} />
+                      </td>
+                      <td className={organization.period}>
+                        <ChallengePeriod challenge={challenge} now={now} />
+                      </td>
+                      <td className={styles.tableNowrap}>
+                        {stampIn(challenge.startsAt)}
+                        <br />
+                        <span className={styles.tableMuted}>até {stampIn(challenge.endsAt)}</span>
+                      </td>
+                      <td className={organization.numeric}>{challenge.points}</td>
+                      <td className={organization.numeric}>
+                        {challenge.participantCount}
+                        {challenge.participantLimit !== null
+                          ? ` / ${challenge.participantLimit}`
+                          : ''}
+                      </td>
+                      <td>
+                        {challenge.campaignName || <span className={styles.tableMuted}>—</span>}
+                      </td>
+                      <td className={organization.open}>
+                        <Link href={href} className={organization.openButton}>
+                          Abrir
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </Table>
+            </div>
           )
         }
       </Outcome>
       <p className={styles.counter}>
-        A lista mostra os 100 desafios com início mais recente. O catálogo inteiro é filtrável por
-        estado nas abas acima.
+        A lista mostra até 100 desafios por estado, do início mais recente ao mais antigo.
       </p>
     </div>
   );
@@ -201,7 +235,6 @@ function ChallengeDetail({
     endsAt: wallClockValue(challenge.endsAt, timeZone),
     points: String(challenge.points),
     imageFileId: challenge.imageFileId,
-    requiredLevelId: challenge.requiredLevelId,
     participantLimit: challenge.participantLimit === null ? '' : String(challenge.participantLimit),
     campaignId: challenge.campaignId,
     productId: challenge.productId,
@@ -243,7 +276,12 @@ function ChallengeDetail({
           <Block title="Editar">
             <Outcome result={choices} what="os níveis, campanhas e produtos do catálogo">
               {(options) => (
-                <ChallengeForm values={values} choices={options} mediaEnabled={mediaEnabled} />
+                <ChallengeForm
+                  values={values}
+                  choices={options}
+                  mediaEnabled={mediaEnabled}
+                  status={challenge.status}
+                />
               )}
             </Outcome>
           </Block>

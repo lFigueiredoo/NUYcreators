@@ -5,7 +5,6 @@ import { loadUnreadCount } from '@/features/workspace/services/notifications';
 import { workspaceSession } from '@/features/workspace/services/viewer';
 import { currentTermsState } from '@/features/legal/services/consent';
 import { sessionRoles } from '@/lib/security/authorization';
-import { currentAccountApproval } from '@/features/accounts/services/creator';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,8 +20,7 @@ export const dynamic = 'force-dynamic';
  * formulário.
  */
 export default async function WorkspaceLayout({ children }: { children: React.ReactNode }) {
-  const { secret, viewer } = await workspaceSession();
-  const approval = await currentAccountApproval(secret, viewer.id);
+  const { secret, viewer, approval } = await workspaceSession();
   // A sessão autentica a identidade; só a aprovação administrativa libera o
   // painel. Falha de leitura não é uma aprovação presumida.
   if (approval !== 'active') {

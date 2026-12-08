@@ -145,6 +145,10 @@ test('as páginas legais usam a chrome pública e informam a vigência oficial',
     await expect(page.getByText(notice)).toBeVisible();
     await expect(page.getByText('SIRMIONE COMERCIO E DISTRIBUICAO LTDA')).toBeVisible();
     await expect(page.getByText(/Minuta|versão provisória/i)).toHaveCount(0);
+    const skip = page.getByRole('link', { name: 'Pular para conteúdo' });
+    await skip.focus();
+    await skip.press('Enter');
+    await expect(page.getByRole('main')).toBeFocused();
     // A versão anterior destas páginas não tinha coluna: o texto transbordava a
     // viewport. O documento precisa caber na largura em que está sendo lido.
     expect(
@@ -155,11 +159,19 @@ test('as páginas legais usam a chrome pública e informam a vigência oficial',
     // Fora da landing as âncoras ficam absolutas: o header não pode apontar
     // para um `#` que não existe nesta rota.
     const header = page.locator('header');
-    if (test.info().project.name === 'mobile')
-      await header.getByRole('button', { name: 'Abrir menu' }).click();
-    await expect(
-      header.getByRole('link', { name: 'FAQ', exact: true }).filter({ visible: true }).first(),
-    ).toHaveAttribute('href', '/#faq');
+    const mobile = test.info().project.name === 'mobile';
+    const menu = header.getByRole('button', { name: /^(Abrir|Fechar) menu$/ });
+    if (mobile) await menu.click();
+    const faq = header
+      .getByRole('link', { name: 'FAQ', exact: true })
+      .filter({ visible: true })
+      .first();
+    await expect(faq).toHaveAttribute('href', '/#faq');
+    if (mobile) {
+      await faq.press('Escape');
+      await expect(menu).toHaveAttribute('aria-expanded', 'false');
+      await expect(menu).toBeFocused();
+    }
     const footer = page.locator('footer');
     await expect(footer.getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', '/#faq');
     await expect(footer.getByRole('link', { name: 'Acessar' })).toHaveAttribute('href', '/app');
@@ -268,9 +280,12 @@ test('as telas de acesso declaram o estado honesto, sem fingir integração', as
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(
     'Só falta confirmar seu e-mail.',
   );
-  await expect(page.getByRole('status')).toHaveText(
-    'Cadastro concluído. Abra o link que enviamos para o seu e-mail; depois da confirmação, você será encaminhado automaticamente para completar o perfil.',
+  await expect(page.getByText('Abra o link de confirmação na sua caixa de entrada')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Entrar na minha conta' })).toHaveAttribute(
+    'href',
+    '/login',
   );
+  await expect(page.getByText('Sua conta foi criada')).toHaveCount(0);
 
   expect(errors).toEqual([]);
 });

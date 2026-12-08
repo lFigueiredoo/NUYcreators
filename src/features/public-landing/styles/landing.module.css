@@ -66,12 +66,14 @@
 /* --------------------------------------------------------------- shell */
 
 .publicShell {
+  --pl-header-offset: 96px;
   min-height: 100vh;
-  padding-top: 96px;
+  padding-top: var(--pl-header-offset);
 }
 
 .publicShell main {
   background: var(--nuy-white);
+  scroll-margin-top: var(--pl-header-offset);
 }
 
 .ruler {
@@ -1563,7 +1565,7 @@
   }
 
   .publicShell {
-    padding-top: 84px;
+    --pl-header-offset: 84px;
   }
 
   .loginLink {

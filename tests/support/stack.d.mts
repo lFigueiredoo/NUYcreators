@@ -7,6 +7,7 @@
 export type StubHandle = {
   port: number;
   endpoint: string;
+  verificationLink: (email: string) => string | null;
   dataset: {
     users: { id: string; email: string }[];
     tables: Record<string, Record<string, unknown>[]>;
@@ -40,4 +41,6 @@ export function startStack(options?: {
   academyTest?: boolean;
   /** Ativa solicitações sintéticas de aprovação e gravação somente no stub. */
   approvalTest?: boolean;
+  registrationTest?: boolean;
+  verificationFailures?: number;
 }): Promise<StackHandle>;

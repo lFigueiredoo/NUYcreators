@@ -1,5 +1,4 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { periodKey, periodLabel } from '../../src/features/workspace/domain/ranking';
 import { startStack, type StackHandle } from '../support/stack.mjs';
 
 /**
@@ -155,7 +154,7 @@ test('saldo disponível e pontos de jornada são números diferentes', async ({ 
   await expect(page.getByRole('button', { name: 'Resgatar' })).toHaveCount(0);
 });
 
-test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ page }) => {
+test('ranking isola campanhas, ordena por pontos e preserva a privacidade', async ({ page }) => {
   await signIn(page, USERS.ana.email, USERS.ana.password);
   await openApp(page, '/app/ranking');
   const main = page.locator('main');
@@ -163,7 +162,15 @@ test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ pag
   await expect(main).toContainText('11º');
   await expect(main).toContainText('300 pontos ganhos');
   await expect(page.locator('h1')).toContainText('Ranking');
-  await expect(main).toContainText(periodLabel(periodKey(new Date())));
+  await expect(main.getByRole('link', { name: 'Campanha: Rotina NUY' })).toBeVisible();
+  const prizes = main.getByRole('region', { name: 'Premiação mensal do Top 5' });
+  await expect(prizes).toBeVisible();
+  await expect(prizes).toContainText('3 Kits Premium NUY');
+  await expect(prizes).toContainText('1 Produto NUY');
+  await expect(prizes.locator('a[href="/app/regulamento#premiacao"]')).toBeVisible();
+  await expect(main.getByRole('listitem').filter({ hasText: 'Carla Nunes' })).toContainText(
+    '0 pontos',
+  );
   // Empate divide posição (1, 2, 2, 4): duas linhas em 8º.
   await expect(main.locator('[class*="rankPosition"]', { hasText: '8º' })).toHaveCount(2);
   // Privacidade: nada de e-mail, telefone ou cidade na tela pública.
@@ -171,6 +178,28 @@ test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ pag
   expect(text).not.toContain('@');
   expect(text).not.toContain('São Paulo');
   expect(text).not.toContain('nuy.test');
+  const entry = stack.stub.dataset.tables.ranking_entries.find(
+    (row) => row.userId === 'viewer-ana' && row.campaignId === 'campanha-atual',
+  );
+  if (!entry) throw new Error('pontuação da fixture ausente');
+  const originalPoints = entry.earnedPoints;
+  entry.earnedPoints = 50_000;
+  try {
+    await expect(main).toContainText('300 pontos ganhos');
+    await page.reload();
+    await expect(main).toContainText('50.000 pontos ganhos');
+    await expect(
+      main
+        .getByRole('listitem')
+        .filter({ hasText: '50.000 pontos ganhos' })
+        .getByText('1º', { exact: true }),
+    ).toBeVisible();
+  } finally {
+    entry.earnedPoints = originalPoints;
+  }
+  await main.getByRole('link', { name: 'Campanha: Rotina anterior' }).click();
+  await expect(main).not.toContainText('300 pontos ganhos');
+  await expect(main).toContainText('3.900 pontos ganhos');
 });
 
 test('isolamento: cada sessão vê só os próprios dados', async ({ page }) => {
@@ -369,5 +398,25 @@ test('de 1920 a 375: nenhuma tela estoura na horizontal', async ({ page }) => {
       );
       expect(overflow, `${route} em ${width}px`).toBeLessThanOrEqual(1);
     }
+  }
+});
+
+test('exclusão do programa bloqueia a sessão que já estava aberta', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  await openApp(page, '/app');
+  const account = stack.stub.dataset.tables.users.find((row) => row.$id === 'viewer-ana');
+  if (!account) throw new Error('creator da fixture ausente');
+  const previousStatus = account.status;
+  account.status = 'removed';
+  try {
+    await page.getByRole('link', { name: 'Ranking', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
+    await expect(
+      page.getByRole('heading', { name: 'Acesso ao programa encerrado.' }),
+    ).toBeVisible();
+    await page.goto(`${stack.origin}/onboarding?corrigir=1`);
+    await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
+  } finally {
+    account.status = previousStatus;
   }
 });

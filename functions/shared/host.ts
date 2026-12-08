@@ -46,7 +46,7 @@ export type FunctionEvent = {
  * faz `if (!run.ready) return run.response;`.
  */
 export type Hosted =
-  | { ready: true; ctx: CoreContext; body: Record<string, unknown> }
+  | { ready: true; ctx: CoreContext; client: Client; body: Record<string, unknown> }
   | { ready: false; response: unknown };
 
 const STATUS: Record<CoreCode, number> = {
@@ -231,6 +231,7 @@ export async function hosted(
   }
   return {
     ready: true,
+    client,
     ctx: {
       tables,
       databaseId,

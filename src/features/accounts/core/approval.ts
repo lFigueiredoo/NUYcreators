@@ -16,12 +16,13 @@ import {
   type CoreContext,
   type CoreResult,
 } from '../../workspace/core/context';
-import { recordAudit } from '../../workspace/core/record';
+import { recordAudit, recordOutbox } from '../../workspace/core/record';
 import { inTransaction } from '../../workspace/core/transaction';
 import {
   accountApprovalStatus,
-  approvalKey,
+  approvalMetadata,
   approvalRowId,
+  isApplicationRevision,
   parseApprovalRecord,
   type AccountApprovalStatus,
   type ApplicationRecord,
@@ -29,6 +30,7 @@ import {
   type CreatorApplicationPage,
   type ReviewedAccountStatus,
 } from '../domain/approval';
+import { lockCreatorAccount } from './account-write';
 
 const PAGE_SIZE = 50;
 const SCAN_PAGE = 100;
@@ -53,10 +55,6 @@ async function optionalRow(
     if (isAbsent(error)) return null;
     throw error;
   }
-}
-
-function metadata(record: ApplicationRecord) {
-  return { key: approvalKey(record.userId), valueJson: JSON.stringify(record), public: false };
 }
 
 export type EnsureCreatorApplicationInput = {
@@ -90,8 +88,7 @@ export async function ensureCreatorApplication(
     const current = await optionalRow(ctx, 'users', userId, tx.transactionId);
     if (current && current.authUserId !== userId) return failure('forbidden');
     const status = current ? accountApprovalStatus(current.status) : 'pending_review';
-    // Existing active creators are grandfathered. Rejected/suspended accounts
-    // cannot reopen themselves by signing up or submitting onboarding again.
+    // Existing decisions change only through the matching approval operations.
     if (current && status !== 'pending_review') return done({ userId, status });
     if (!current) {
       await createTableRow(ctx.tables, {
@@ -123,6 +120,7 @@ export async function ensureCreatorApplication(
       name: input.name.trim(),
       email: input.email.trim(),
       requestedAt: input.authCreatedAt,
+      revision: null,
       status: 'pending_review',
       reviewedAt: null,
       reviewedBy: null,
@@ -132,7 +130,7 @@ export async function ensureCreatorApplication(
       databaseId: ctx.databaseId,
       tableId: 'platform_settings',
       rowId: approvalRowId(userId),
-      data: metadata(record),
+      data: approvalMetadata(record),
       permissions: ownerReadPermissions(userId),
       transactionId: tx.transactionId,
     });
@@ -152,6 +150,8 @@ export type ReviewCreatorApplicationInput = {
   decision: 'approve' | 'reject';
   reason?: string;
   expectedStatus: AccountApprovalStatus;
+  expectedRevision?: string | null;
+  panelUrl: string;
 };
 
 /** A decision, its private explanation and its audit are one atomic commit. */
@@ -171,7 +171,8 @@ export async function reviewCreatorApplication(
     !['approve', 'reject'].includes(input.decision) ||
     reason.length > 2000 ||
     (input.decision === 'reject' && reason.length < 3) ||
-    !['pending_review', 'rejected'].includes(input.expectedStatus)
+    !['pending_review', 'rejected'].includes(input.expectedStatus) ||
+    (input.expectedRevision != null && !isApplicationRevision(input.expectedRevision))
   )
     return failure('invalid');
 
@@ -183,6 +184,8 @@ export async function reviewCreatorApplication(
     if (status !== input.expectedStatus || !['pending_review', 'rejected'].includes(status))
       return failure('conflict');
     if (status === 'rejected' && input.decision === 'reject') return failure('conflict');
+    const locked = await lockCreatorAccount(ctx, tx, userId);
+    if (locked.status !== status) return failure('conflict');
     const [profile, priorRow] = await Promise.all([
       optionalRow(ctx, 'profiles', userId, tx.transactionId),
       optionalRow(ctx, 'platform_settings', approvalRowId(userId), tx.transactionId),
@@ -196,12 +199,14 @@ export async function reviewCreatorApplication(
       return failure('invalid');
     const prior = parseApprovalRecord(priorRow, userId);
     if (priorRow && !prior) return failure('conflict');
+    if ((prior?.revision ?? null) !== (input.expectedRevision ?? null)) return failure('conflict');
     const next: 'active' | 'rejected' = input.decision === 'approve' ? 'active' : 'rejected';
     const record: ApplicationRecord = {
       userId,
       name: prior?.name ?? text(profile?.name),
       email: prior?.email ?? '',
-      requestedAt: prior?.requestedAt ?? text(current.$createdAt),
+      requestedAt: prior?.requestedAt ?? text(locked.$createdAt),
+      revision: prior?.revision ?? null,
       status: next,
       reviewedAt: ctx.now.toISOString(),
       reviewedBy: ctx.actor.userId,
@@ -220,21 +225,32 @@ export async function reviewCreatorApplication(
       databaseId: ctx.databaseId,
       tableId: 'platform_settings',
       rowId: approvalRowId(userId),
-      data: metadata(record),
+      data: approvalMetadata(record),
       permissions: ownerReadPermissions(userId),
       transactionId: tx.transactionId,
     });
+    const eventType =
+      next === 'active' ? 'creator.application_approved' : 'creator.application_rejected';
+    const rejectionRevision = next === 'rejected' ? record.revision : null;
     await recordAudit(ctx, tx, {
-      action:
-        input.decision === 'approve'
-          ? 'creator.application_approved'
-          : 'creator.application_rejected',
+      action: eventType,
       entityType: 'users',
       entityId: userId,
       affectedUserId: userId,
       reason,
-      before: { status },
-      after: { status: next },
+      before: { status, revision: record.revision },
+      after: { status: next, revision: record.revision },
+    });
+    await recordOutbox(ctx, tx, {
+      type: eventType,
+      eventKey: rejectionRevision
+        ? `${eventType}:${userId}:${rejectionRevision}`
+        : `${eventType}:${userId}`,
+      aggregateId: userId,
+      payload:
+        next === 'active'
+          ? { userId, panelUrl: input.panelUrl }
+          : { userId, ...(rejectionRevision ? { revision: rejectionRevision } : {}) },
     });
     return done({ userId, status: next });
   });
@@ -244,16 +260,15 @@ async function applicationItem(
   ctx: CoreContext,
   user: Row,
   applicationRow: Row | null,
-): Promise<CreatorApplication | null> {
+): Promise<CreatorApplication | 'invalid_metadata' | null> {
   const userId = text(user.$id);
   if (!validId(userId) || user.authUserId !== userId) return null;
   const status = accountApprovalStatus(user.status);
-  if (status === 'unavailable') return null;
+  if (status === 'unavailable' || status === 'removed') return null;
   const record = parseApprovalRecord(applicationRow, userId);
+  if (applicationRow && !record) return 'invalid_metadata';
   // Do not read profiles or social links for legacy active accounts.
   if (status === 'active' && !record) return null;
-  if (applicationRow && !record)
-    throw Object.assign(new Error('application invalid'), { code: 409 });
   const [profileRow, socialPage] = await Promise.all([
     optionalRow(ctx, 'profiles', userId),
     listTableRows(ctx.tables, {
@@ -279,6 +294,7 @@ async function applicationItem(
     name: record?.name || profile?.name || '',
     email: record?.email ?? '',
     requestedAt: record?.requestedAt ?? text(user.$createdAt),
+    revision: record?.revision ?? null,
     reviewedAt: record?.reviewedAt ?? null,
     reviewedBy: record?.reviewedBy ?? null,
     reason: record?.reason ?? null,
@@ -307,6 +323,7 @@ export async function loadCreatorApplications(
     return failure('invalid');
   const items: CreatorApplication[] = [];
   let scanned = 0;
+  let unavailableCount = 0;
   let cursor = input.cursor || null;
   try {
     while (scanned < SCAN_ROOF) {
@@ -319,7 +336,7 @@ export async function loadCreatorApplications(
           ...(cursor ? [Query.cursorAfter(cursor)] : []),
         ],
       });
-      if (!page.rows.length) return done({ items, scanned, nextCursor: null });
+      if (!page.rows.length) return done({ items, scanned, unavailableCount, nextCursor: null });
       const candidates = page.rows.filter(
         (user) => accountApprovalStatus(user.status) === input.status,
       );
@@ -346,19 +363,22 @@ export async function loadCreatorApplications(
             user,
             applications.get(approvalRowId(cursor)) ?? null,
           );
-          if (item) items.push(item);
+          if (item === 'invalid_metadata') unavailableCount++;
+          else if (item) items.push(item);
         }
         if (items.length >= PAGE_SIZE || scanned >= SCAN_ROOF)
           return done({
             items,
             scanned,
+            unavailableCount,
             nextCursor:
               index < page.rows.length - 1 || page.rows.length === SCAN_PAGE ? cursor : null,
           });
       }
-      if (page.rows.length < SCAN_PAGE) return done({ items, scanned, nextCursor: null });
+      if (page.rows.length < SCAN_PAGE)
+        return done({ items, scanned, unavailableCount, nextCursor: null });
     }
-    return done({ items, scanned, nextCursor: cursor });
+    return done({ items, scanned, unavailableCount, nextCursor: cursor });
   } catch {
     return failure('unavailable', true);
   }

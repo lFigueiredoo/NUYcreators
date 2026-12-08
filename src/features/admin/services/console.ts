@@ -1,4 +1,5 @@
 import 'server-only';
+import { isLive } from '@/features/workspace/domain/catalog';
 import {
   OPERATIONS_OFFLINE,
   functionsOnline,
@@ -154,17 +155,20 @@ export async function commandSaveChallenge(
     created: boolean;
   }>('challenge.save', { ...input, publish });
   if (!reply.ok) return reply;
-  return {
-    ok: true,
-    value: reply.value,
-    message: publish
-      ? reply.value.created
-        ? 'Desafio criado e publicado. Ele já aparece para as creators dentro do período informado.'
-        : 'Desafio publicado. As alterações já valem para as creators.'
-      : reply.value.created
-        ? 'Rascunho salvo. Ele não aparece para as creators até ser publicado.'
-        : 'Alterações salvas como rascunho.',
-  };
+  const { status, created } = reply.value;
+  let message = 'Desafio atualizado.';
+  if (publish) {
+    message = created
+      ? 'Desafio criado e publicado. Ele já aparece para as creators dentro do período informado.'
+      : 'Desafio publicado. As alterações já valem para as creators.';
+  } else if (status === 'draft') {
+    message = created
+      ? 'Rascunho salvo. Ele não aparece para as creators até ser publicado.'
+      : 'Alterações salvas como rascunho.';
+  } else if (isLive(status)) {
+    message = 'Desafio atualizado. A publicação foi mantida.';
+  }
+  return { ok: true, value: reply.value, message };
 }
 
 export async function commandChallengeStatus(

@@ -43,7 +43,7 @@ async function DashboardBody({ secret, userId }: { secret: string; userId: strin
   const journey = loadJourney(secret, userId);
   const [journeyView, challenges, ranking, catalog] = await Promise.all([
     journey,
-    loadChallenges(secret, userId),
+    loadChallenges(secret, userId, now),
     loadRanking(secret, userId, null, now),
     loadCatalog(secret, userId, now, journey),
   ]);

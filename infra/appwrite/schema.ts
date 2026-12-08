@@ -345,6 +345,9 @@ export function functionScopes(definition: FunctionDefinition): ProjectKeyScopes
     ProjectKeyScopes.RowsRead,
     ProjectKeyScopes.RowsWrite,
     ...(definition.readsTeams ? [ProjectKeyScopes.TeamsRead] : []),
+    ...(definition.id === 'process-outbox'
+      ? [ProjectKeyScopes.UsersRead, ProjectKeyScopes.MessagesRead, ProjectKeyScopes.MessagesWrite]
+      : []),
   ];
 }
 export const levelSeed = [

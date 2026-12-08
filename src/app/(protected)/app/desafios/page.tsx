@@ -2,7 +2,11 @@ import { Suspense } from 'react';
 import { ChallengesScreen } from '@/features/workspace/components/challenges-screen';
 import { LoadingCards } from '@/features/workspace/components/ui/state';
 import { challengeTabs, type ChallengeTab } from '@/features/workspace/domain/status';
-import { loadChallenges, loadDailyActivities } from '@/features/workspace/services/challenges';
+import {
+  dailySubmissionEnabled,
+  loadChallenges,
+  loadDailyActivities,
+} from '@/features/workspace/services/challenges';
 import { workspaceSession } from '@/features/workspace/services/viewer';
 
 export const dynamic = 'force-dynamic';
@@ -29,14 +33,18 @@ export default async function ChallengesPage({
 
 async function ChallengesBody({ tab }: { tab: ChallengeTab }) {
   const { secret, viewer } = await workspaceSession();
-  const challenges = await loadChallenges(secret, viewer.id);
-  const dailyActivities = await loadDailyActivities(secret, viewer.id);
+  const now = new Date();
+  const [challenges, dailyActivities] = await Promise.all([
+    loadChallenges(secret, viewer.id, now),
+    loadDailyActivities(secret, viewer.id, now),
+  ]);
   return (
     <ChallengesScreen
       view={challenges.state === 'ok' ? challenges.items : null}
       tab={tab}
-      now={new Date()}
+      now={now}
       dailyActivities={dailyActivities}
+      dailySubmissionsEnabled={dailySubmissionEnabled()}
     />
   );
 }

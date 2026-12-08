@@ -5,8 +5,10 @@ import { redirect } from 'next/navigation';
 import { getEnvironment } from '@/lib/env/server';
 import { currentUser, SESSION_COOKIE } from '@/lib/appwrite/server';
 import { currentTermsState } from '@/features/legal/services/consent';
-import { createMediaFile, deleteMediaFile } from '@/lib/appwrite/media';
+import { DAILY_ROW_ID_PATTERN } from '@/features/regulation/daily-activities';
+import { createMediaFile, deleteMediaFile, mediaConfigured } from '@/lib/appwrite/media';
 import { mediaExtension, mediaIssue } from '../domain/media';
+import { canonicalUrl } from '../core/ids';
 import { flashHref, returnPath } from '../domain/flash';
 import {
   commandAdjustPoints,
@@ -17,8 +19,11 @@ import {
   commandSetNotificationRead,
   commandSubmit,
   commandUpdateProfile,
+  describe,
+  OPERATIONS_OFFLINE,
+  workspaceContext,
 } from './commands';
-import type { ModerationDecision, ProfileInput } from '../core';
+import { submitDailyContent, type ModerationDecision, type ProfileInput } from '../core';
 
 /**
  * Server Actions do workspace.
@@ -88,40 +93,81 @@ export async function submitContentAction(
   if (!(await allowedRequest())) return { message: DENIED };
   if (!(await acceptedCurrentTerms())) return { message: TERMS_REQUIRED };
   const dailyActivityId = field(data, 'dailyActivityId');
-  const file = data.get('file');
-  let uploaded: string | null = null;
   if (dailyActivityId) {
+    if (!mediaConfigured()) return { message: OPERATIONS_OFFLINE };
+    const ctx = await workspaceContext();
+    if (!ctx) return { message: OPERATIONS_OFFLINE };
+    const url = field(data, 'url');
+    const canonical = canonicalUrl(url);
+    if (!canonical || canonical.length > 2048) return { message: 'Confira o link da atividade.' };
+    const revisionId = field(data, 'revisionSubmissionId');
+    const expectedRevision = numberField(data, 'expectedRevision');
+    if (
+      revisionId &&
+      (!DAILY_ROW_ID_PATTERN.test(revisionId) ||
+        expectedRevision === null ||
+        !Number.isSafeInteger(expectedRevision) ||
+        expectedRevision < 1)
+    )
+      return { message: 'Recarregue a página antes de reenviar.' };
+    if (!DAILY_ROW_ID_PATTERN.test(dailyActivityId)) return { message: 'Atividade inválida.' };
+    const file = data.get('file');
     if (!(file instanceof File) || file.size === 0)
       return { message: 'Anexe o print da atividade para enviar.' };
-    const bytes = new Uint8Array(await file.arrayBuffer());
+    const bytes = new Uint8Array(await file.slice(0, 16).arrayBuffer());
     const issue = mediaIssue({
       name: file.name,
       declaredType: file.type,
       size: file.size,
-      head: bytes.subarray(0, 16),
+      head: bytes,
     });
     if (issue) return { message: issue };
+    let uploaded: string;
     try {
       uploaded = await createMediaFile({
-        bytes: bytes.buffer,
+        bytes: await file.arrayBuffer(),
         name: file.name,
         extension: mediaExtension(file.name),
       });
     } catch {
       return { message: 'Não foi possível enviar o print agora. Tente novamente.' };
     }
+    const result = await submitDailyContent(ctx, {
+      activityId: dailyActivityId,
+      url,
+      fileId: uploaded,
+      ...(revisionId && expectedRevision !== null
+        ? { revision: { submissionId: revisionId, expectedRevision } }
+        : {}),
+    }).catch(() => null);
+    // A perda da resposta ao commit pode deixar o resultado incerto. Preserve
+    // o print nesses casos para não quebrar uma submissão já gravada.
+    if (!result)
+      return { message: 'Não foi possível confirmar seu envio. Confira em Meus conteúdos.' };
+    if (!result.ok) {
+      if (result.failure.code === 'unavailable')
+        return { message: 'Não foi possível confirmar seu envio. Confira em Meus conteúdos.' };
+      await deleteMediaFile(uploaded);
+      return {
+        message:
+          result.failure.code === 'limit_reached'
+            ? 'Você já atingiu o limite de envios desta atividade hoje.'
+            : describe(result, '').message,
+      };
+    }
+    if (!result.value.fileUsed) await deleteMediaFile(uploaded);
+    revalidatePath('/app/desafios');
+    revalidatePath('/app/conteudos');
+    const message = result.value.fileUsed
+      ? 'Envio registrado. Ele entra na fila de análise da equipe NUY.'
+      : 'Este conteúdo já está registrado e em análise pela equipe NUY.';
+    redirect(flashHref(returnPath(returnTo, '/app/conteudos'), message));
   }
   const outcome = await commandSubmit({
     challengeId: field(data, 'challengeId') || undefined,
-    dailyActivityId: dailyActivityId || undefined,
     url: field(data, 'url'),
-    fileId: uploaded || undefined,
   });
-  if (!outcome.ok) {
-    if (uploaded) await deleteMediaFile(uploaded);
-    return { message: outcome.message };
-  }
-  if (uploaded && !outcome.value.created) await deleteMediaFile(uploaded);
+  if (!outcome.ok) return { message: outcome.message };
   revalidatePath('/app/desafios');
   revalidatePath('/app/conteudos');
   redirect(flashHref(returnPath(returnTo, '/app/conteudos'), outcome.message));

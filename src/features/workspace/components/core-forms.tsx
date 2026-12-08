@@ -14,6 +14,7 @@ import {
 import { creatorTypeLabel, nicheLabel } from '../domain/labels';
 import { latestEligibleBirthDate } from '../../profiles/domain/age';
 import { notificationReadTarget } from '../domain/status';
+import { MEDIA_MAX_LABEL } from '../domain/media';
 import styles from '../styles/app.module.css';
 
 /**
@@ -104,20 +105,30 @@ export function SubmitContentForm({
   daily = false,
   returnTo,
   isLive = false,
+  revision,
 }: {
   challengeId: string;
   dailyActivityId?: string;
   daily?: boolean;
   returnTo: string;
   isLive?: boolean;
+  revision?: { submissionId: string; version: number; url: string };
 }) {
   const [state, action, pending] = useActionState(submitContentAction.bind(null, returnTo), EMPTY);
-  const [url, setUrl] = useState('');
+  const [url, setUrl] = useState(revision?.url ?? '');
   const urlId = useId();
   return (
     <form action={action} className={styles.form}>
       <input type="hidden" name="challengeId" value={challengeId} />
-      {dailyActivityId ? <input type="hidden" name="dailyActivityId" value={dailyActivityId} /> : null}
+      {dailyActivityId ? (
+        <input type="hidden" name="dailyActivityId" value={dailyActivityId} />
+      ) : null}
+      {revision ? (
+        <>
+          <input type="hidden" name="revisionSubmissionId" value={revision.submissionId} />
+          <input type="hidden" name="expectedRevision" value={revision.version} />
+        </>
+      ) : null}
       <label className={styles.fieldLabel} htmlFor={urlId}>
         {isLive ? 'Link da live' : daily ? 'Link da atividade' : 'Link da publicação'}
       </label>
@@ -136,19 +147,30 @@ export function SubmitContentForm({
       />
       {daily ? (
         <>
-          <label className={styles.fieldLabel} htmlFor={`${urlId}-file`}>Print ou screenshot</label>
-          <input id={`${urlId}-file`} className={styles.input} name="file" type="file" accept="image/jpeg,image/png,image/webp" required />
+          <label className={styles.fieldLabel} htmlFor={`${urlId}-file`}>
+            Print ou screenshot
+          </label>
+          <input
+            id={`${urlId}-file`}
+            className={styles.input}
+            name="file"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            required
+          />
         </>
       ) : null}
       <p id={`${urlId}-hint`} className={styles.statHint}>
-        O link entra na análise da equipe NUY. Um conteúdo por vez por desafio.
+        {daily
+          ? `O link e o print vão para análise da equipe NUY. Use JPEG, PNG ou WebP de até ${MEDIA_MAX_LABEL}.`
+          : 'O link entra na análise da equipe NUY. Um conteúdo por vez por desafio.'}
       </p>
       <button
         type="submit"
         className={`${styles.button} ${styles.buttonPrimary}`}
         disabled={pending}
       >
-        Enviar para análise
+        {revision ? 'Reenviar para análise' : 'Enviar para análise'}
       </button>
       <ActionMessage state={state} pending={pending} />
     </form>

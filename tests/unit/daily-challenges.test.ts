@@ -10,6 +10,36 @@ describe('desafios diários', () => {
     expect(brasiliaDate(new Date('2026-11-10T02:30:00.000Z'))).toBe('2026-11-09');
     expect(brasiliaDate(new Date('2026-11-10T03:30:00.000Z'))).toBe('2026-11-10');
   });
+  it('mantém o envio aberto enquanto restar cota e distingue um limite atingido', () => {
+    const activity = {
+      id: 'tiktok-collab',
+      name: 'Postagem colaborativa',
+      platform: 'TikTok',
+      format: 'Postagem colaborativa',
+      points: 15,
+      dailyLimit: 2,
+      active: true,
+      rules: 'Envie ou aceite a colaboração com a NUY.',
+    };
+    const render = (submittedToday: number | null) =>
+      renderToStaticMarkup(
+        createElement(ChallengesScreen, {
+          view: [],
+          tab: 'available',
+          now: new Date('2026-11-06T12:00:00-03:00'),
+          dailyActivities: [{ ...activity, submittedToday }],
+          dailySubmissionsEnabled: true,
+        }),
+      );
+
+    expect(render(1)).toContain('1 de 2 envios de hoje.');
+    expect(render(1)).toContain('Enviar para análise');
+    expect(render(2)).toContain('Limite diário atingido.');
+    expect(render(2)).not.toContain('Enviar para análise');
+    expect(render(null)).toContain('Não foi possível conferir seus envios.');
+    expect(render(null)).not.toContain('Enviar para análise');
+  });
+
   it('mantém os cinco formatos, pontos e limites oficiais em uma fonte compartilhada', () => {
     expect(dailyChallenges).toHaveLength(5);
     expect(new Set(dailyChallenges.map((item) => item.id)).size).toBe(5);
@@ -57,6 +87,22 @@ describe('desafios diários', () => {
     expect(html).toContain('até 30 pontos');
     expect(html).toContain('até 40 pontos');
     expect(html).toContain('href="/app/regulamento"');
+    expect(html.match(/data-label="Plataforma"/g)).toHaveLength(5);
+    expect(html).toContain('Nenhuma atividade está aberta para envio');
+    expect(html).toContain('Regras gerais');
+  });
+
+  it('distingue falha de consulta das regras gerais de referência', () => {
+    const html = renderToStaticMarkup(
+      createElement(ChallengesScreen, {
+        view: [],
+        tab: 'available',
+        now: new Date('2026-11-06T12:00:00-03:00'),
+        dailyActivities: null,
+      }),
+    );
+    expect(html).toContain('Não foi possível consultar as atividades');
+    expect(html).not.toContain('participe das atividades publicadas');
     expect(html.match(/data-label="Plataforma"/g)).toHaveLength(5);
   });
 });

@@ -847,6 +847,25 @@ export function buildDataset(now = new Date()) {
       },
     ],
 
+    campaigns: [
+      {
+        $id: 'campanha-atual',
+        $permissions: publicRead(),
+        name: 'Rotina NUY',
+        status: 'published',
+        startsAt: at(-30, 0),
+        endsAt: at(30, 0),
+      },
+      {
+        $id: 'campanha-anterior',
+        $permissions: publicRead(),
+        name: 'Rotina anterior',
+        status: 'published',
+        startsAt: at(-60, 0),
+        endsAt: at(-31, 0),
+      },
+    ],
+
     ranking_entries: [
       {
         $id: `rank-${periodKey}-01`,
@@ -946,7 +965,10 @@ export function buildDataset(now = new Date()) {
         earnedPoints: 3900,
         lastEarnedAt: at(-40, 10),
       },
-    ],
+    ].map((entry) => ({
+      ...entry,
+      campaignId: entry.$id === 'rank-anterior-01' ? 'campanha-anterior' : 'campanha-atual',
+    })),
 
     public_creator_profiles: [
       {
@@ -994,7 +1016,20 @@ export function buildDataset(now = new Date()) {
         bio: 'Beleza natural',
         approvedSocialUrls: [],
       },
-      // creator-06 e creator-09 não publicaram perfil: a lista mostra "Creator NUY".
+      ...[
+        ['creator-06', 'Vera Luz'],
+        ['creator-07', 'Nina Maia'],
+        ['creator-09', 'Rita Castro'],
+        ['creator-zero', 'Carla Nunes'],
+      ].map(([userId, displayName]) => ({
+        $id: `pub-${userId}`,
+        $permissions: publicRead(),
+        userId,
+        displayName,
+        publicAvatarId: null,
+        bio: '',
+        approvedSocialUrls: [],
+      })),
       {
         $id: 'pub-08',
         $permissions: publicRead(),

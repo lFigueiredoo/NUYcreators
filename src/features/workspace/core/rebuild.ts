@@ -1,13 +1,13 @@
-import { Query } from 'node-appwrite';
+import { Permission, Query, Role } from 'node-appwrite';
 import {
   createTableRow,
   listTableRows,
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
-import { Permission, Role } from 'node-appwrite';
-import { done, requiresStaff, type CoreContext, type CoreResult } from './context';
-import { periodKey, rowId } from './ids';
+import { lockCreatorAccount } from '../../accounts/core/account-write';
+import { done, failure, requiresStaff, type CoreContext, type CoreResult } from './context';
+import { periodKey, rankingPeriodKey, rowId } from './ids';
 import { inTransaction } from './transaction';
 import { rankingTimeZone } from '../domain/ranking';
 
@@ -24,7 +24,8 @@ import { rankingTimeZone } from '../domain/ranking';
  * fevereiro em UTC. Débito de resgate entra com `rankingDelta` zero e por isso
  * não aparece aqui — gastar pontos não muda conquista (docs/database.md).
  *
- * Sem período informado, reconstrói TODOS os períodos presentes no ledger.
+ * Um mês explícito reconcilia o ranking mensal. Campanhas reúnem o histórico
+ * inteiro de seus desafios e são reconciliadas na reconstrução completa.
  */
 export type RebuildResult = {
   periods: { periodKey: string; entries: number; earnedPoints: number }[];
@@ -35,37 +36,36 @@ export type RebuildResult = {
 
 const PAGE = 100;
 
-async function syncRankingProfiles(ctx: CoreContext, transactionId: string) {
-  const profiles = await allRows(ctx, 'profiles', transactionId);
-  const publicProfiles = await allRows(ctx, 'public_creator_profiles', transactionId);
-  const publicByUser = new Map(
-    publicProfiles
-      .map((row) => [typeof row.userId === 'string' ? row.userId : '', row] as const)
-      .filter(([userId]) => Boolean(userId)),
+async function removeUnauthorizedRankingNames(
+  ctx: CoreContext,
+  transactionId: string,
+  accounts: Row[],
+) {
+  const [profiles, publicProfiles] = await Promise.all([
+    allRows(ctx, 'profiles', transactionId),
+    allRows(ctx, 'public_creator_profiles', transactionId),
+  ]);
+  const active = new Set(
+    accounts
+      .filter((row) => row.status === 'active' && row.$id === (row.authUserId ?? row.userId))
+      .map((row) => row.$id),
   );
-
-  for (const profile of profiles) {
-    const userId = typeof profile.userId === 'string' ? profile.userId : '';
-    const displayName = typeof profile.name === 'string' ? profile.name.trim().slice(0, 100) : '';
-    if (!userId || !displayName || !profile.onboardingCompletedAt) continue;
-    const existing = publicByUser.get(userId);
-    if (existing) {
-      if (existing.displayName === displayName) continue;
-      await updateTableRow(ctx.tables, {
-        databaseId: ctx.databaseId,
-        tableId: 'public_creator_profiles',
-        rowId: String(existing.$id),
-        data: { displayName },
-        transactionId,
-      });
-      continue;
-    }
-    await createTableRow(ctx.tables, {
+  const consenting = new Set(
+    profiles
+      .filter(
+        (row) => row.publicProfile === true && row.$id === row.userId && row.onboardingCompletedAt,
+      )
+      .map((row) => row.userId),
+  );
+  // A inclusão do nome cabe à ação autenticada de perfil. A reconstrução
+  // corrige o que foi divulgado sem consentimento, sem copiar nomes privados.
+  for (const row of publicProfiles) {
+    if (!row.displayName || (active.has(row.userId) && consenting.has(row.userId))) continue;
+    await updateTableRow(ctx.tables, {
       databaseId: ctx.databaseId,
       tableId: 'public_creator_profiles',
-      rowId: userId,
-      data: { userId, displayName },
-      permissions: [Permission.read(Role.users())],
+      rowId: String(row.$id),
+      data: { displayName: '' },
       transactionId,
     });
   }
@@ -103,25 +103,36 @@ export async function rebuildRanking(
 ): Promise<CoreResult<RebuildResult>> {
   const blocked = requiresStaff<RebuildResult>(ctx, 'manage-catalog');
   if (blocked) return blocked;
+  if (input.period && !/^\d{4}-(0[1-9]|1[0-2])$/.test(input.period)) return failure('invalid');
 
   return inTransaction(ctx, async (tx) => {
     const transactionId = tx.transactionId;
     if (!transactionId) throw new Error('rebuild_transaction_missing');
-    const totals = new Map<string, Map<string, { points: number; last: string; campaignId: string | null }>>();
-    await syncRankingProfiles(ctx, transactionId);
+    const totals = new Map<string, Map<string, { points: number; last: string }>>();
+    const accounts = await allRows(ctx, 'users', transactionId);
+    const existingAccounts = new Map(accounts.map((row) => [row.$id, row]));
+    const removed = new Set(
+      accounts.filter((row) => row.status === 'removed').map((row) => row.$id),
+    );
+    if (!input.period) await removeUnauthorizedRankingNames(ctx, transactionId, accounts);
     const ledger = await allRows(ctx, 'point_transactions', transactionId);
     const submissions = await allRows(ctx, 'challenge_submissions', transactionId);
     const submissionCampaigns = new Map<string, string>();
-    const challengeIds = [...new Set(
-      submissions
-        .map((row) => (typeof row.challengeId === 'string' ? row.challengeId : ''))
-        .filter(Boolean),
-    )];
+    const challengeIds = [
+      ...new Set(
+        submissions
+          .map((row) => (typeof row.challengeId === 'string' ? row.challengeId : ''))
+          .filter(Boolean),
+      ),
+    ];
     if (challengeIds.length) {
       const challenges = await allRows(ctx, 'challenges', transactionId);
       const campaigns = new Map(
         challenges
-          .map((row) => [String(row.$id), typeof row.campaignId === 'string' ? row.campaignId : ''] as const)
+          .map(
+            (row) =>
+              [String(row.$id), typeof row.campaignId === 'string' ? row.campaignId : ''] as const,
+          )
           .filter((entry): entry is readonly [string, string] => Boolean(entry[1])),
       );
       for (const submission of submissions) {
@@ -135,15 +146,17 @@ export async function rebuildRanking(
       if (delta <= 0) continue;
       const createdAt = typeof row.createdAt === 'string' ? new Date(row.createdAt) : null;
       const userId = typeof row.userId === 'string' ? row.userId : '';
-      if (!createdAt || Number.isNaN(createdAt.getTime()) || !userId) continue;
+      if (!createdAt || Number.isNaN(createdAt.getTime()) || !userId || removed.has(userId))
+        continue;
       const key = periodKey(createdAt, rankingTimeZone);
       if (input.period && key !== input.period) continue;
       const campaignId =
         typeof row.campaignId === 'string' && row.campaignId
           ? row.campaignId
           : row.referenceType === 'challenge_submission' && typeof row.referenceId === 'string'
-            ? submissionCampaigns.get(row.referenceId) ?? null
+            ? (submissionCampaigns.get(row.referenceId) ?? null)
             : null;
+      if (input.period && campaignId) continue;
       if (
         campaignId &&
         (!row.campaignId || typeof row.campaignId !== 'string') &&
@@ -166,7 +179,6 @@ export async function rebuildRanking(
       perUser.set(userId, {
         points: current.points + delta,
         last: current.last && current.last > stamp ? current.last : stamp,
-        campaignId,
       });
       totals.set(scope, perUser);
     }
@@ -174,9 +186,32 @@ export async function rebuildRanking(
     const projected = await allRows(ctx, 'ranking_entries', transactionId);
     const existingByPeriod = new Map<string, Row[]>();
     for (const row of projected) {
-      const campaignId = typeof row.campaignId === 'string' && row.campaignId ? row.campaignId : null;
+      if (typeof row.userId === 'string' && removed.has(row.userId)) {
+        if (!input.period || (!row.campaignId && row.periodKey === input.period)) {
+          await ctx.tables.deleteRow({
+            databaseId: ctx.databaseId,
+            tableId: 'ranking_entries',
+            rowId: String(row.$id),
+            transactionId,
+          });
+        }
+        continue;
+      }
+      const campaignId =
+        typeof row.campaignId === 'string' && row.campaignId ? row.campaignId : null;
       const period = typeof row.periodKey === 'string' ? row.periodKey : '';
-      if (!period || (input.period && period !== input.period)) continue;
+      if (input.period && campaignId && period === input.period) {
+        // O formato antigo reservava o mês da primeira pontuação também para campanhas.
+        // Libere a chave mensal sem alterar o total da campanha.
+        await updateTableRow(ctx.tables, {
+          databaseId: ctx.databaseId,
+          tableId: 'ranking_entries',
+          rowId: String(row.$id),
+          data: { periodKey: rankingPeriodKey(period, campaignId) },
+          transactionId,
+        });
+      }
+      if (input.period ? campaignId || period !== input.period : !campaignId && !period) continue;
       const key = campaignId ? `campaign:${campaignId}` : `period:${period}`;
       const entries = existingByPeriod.get(key) ?? [];
       entries.push(row);
@@ -184,46 +219,56 @@ export async function rebuildRanking(
     }
     // Período explícito também precisa ser reconciliado quando não há nenhum
     // crédito: nesse caso todas as linhas existentes são projeções órfãs.
-    const keys = input.period
-      ? [...new Set([...totals.keys(), ...existingByPeriod.keys()].filter((key) => key.endsWith(input.period!)))]
-      : [...new Set([...totals.keys(), ...existingByPeriod.keys()])].sort((a, b) =>
-          a.localeCompare(b),
-        );
+    const keys = [...new Set([...totals.keys(), ...existingByPeriod.keys()])].sort();
     const periods: RebuildResult['periods'] = [];
     for (const key of keys) {
-      const perUser = totals.get(key) ?? new Map<string, { points: number; last: string; campaignId: string | null }>();
+      const perUser = totals.get(key) ?? new Map<string, { points: number; last: string }>();
       const existing = existingByPeriod.get(key) ?? [];
-      const existingByUser = new Map<string, Row>();
+      const campaignId = key.startsWith('campaign:') ? key.slice('campaign:'.length) : null;
+      const period = campaignId ? key : key.slice('period:'.length);
+      const scope = campaignId ?? period;
+      const existingIds = new Set<string>();
       for (const row of existing) {
         const userId = typeof row.userId === 'string' ? row.userId : '';
-        if (!userId) continue;
-        const current = existingByUser.get(userId);
-        // Prefere a chave canônica, caso dados legados tenham criado duplicatas.
-        if (!current || String(row.$id) === rowId('rank', key, userId))
-          existingByUser.set(userId, row);
+        const id = String(row.$id);
+        if (perUser.has(userId) && id === rowId('rank', scope, userId)) {
+          existingIds.add(id);
+          continue;
+        }
+        // Retira órfãos e duplicatas legadas antes de reservar a chave canônica.
+        // O crédito ao vivo continuará a mesma projeção no próximo envio.
+        await ctx.tables.deleteRow({
+          databaseId: ctx.databaseId,
+          tableId: 'ranking_entries',
+          rowId: id,
+          transactionId,
+        });
       }
-      const survivorIds = new Set([...existingByUser.values()].map((row) => String(row.$id)));
       for (const [userId, total] of perUser) {
-        const campaignId = total.campaignId;
-        const period = key.startsWith('period:') ? key.slice('period:'.length) : input.period ?? '';
-        const id = rowId('rank', campaignId || period, userId);
+        const id = rowId('rank', scope, userId);
         const data = {
-          periodKey: period,
+          periodKey: rankingPeriodKey(period, campaignId),
           userId,
           campaignId,
           earnedPoints: total.points,
           lastEarnedAt: total.last,
         };
-        const current = existingByUser.get(userId);
-        if (current)
+        if (existingIds.has(id))
           await updateTableRow(ctx.tables, {
             databaseId: ctx.databaseId,
             tableId: 'ranking_entries',
-            rowId: String(current.$id),
+            rowId: id,
             data,
             transactionId,
           });
-        else
+        else {
+          if (existingAccounts.get(userId)?.authUserId === userId) {
+            const owner = await lockCreatorAccount(ctx, tx, userId);
+            if (owner.status === 'removed' || owner.authUserId !== userId) {
+              perUser.delete(userId);
+              continue;
+            }
+          }
           await createTableRow(ctx.tables, {
             databaseId: ctx.databaseId,
             tableId: 'ranking_entries',
@@ -232,21 +277,10 @@ export async function rebuildRanking(
             permissions: [Permission.read(Role.users())],
             transactionId,
           });
-      }
-      // Rebuild é reconciliação, não apenas upsert: linha sem crédito elegível no
-      // ledger, inclusive duplicata antiga do mesmo usuário, não pode sobreviver.
-      for (const row of existing) {
-        const userId = typeof row.userId === 'string' ? row.userId : '';
-        if (userId && perUser.has(userId) && survivorIds.has(String(row.$id))) continue;
-        await ctx.tables.deleteRow({
-          databaseId: ctx.databaseId,
-          tableId: 'ranking_entries',
-          rowId: String(row.$id),
-          transactionId,
-        });
+        }
       }
       periods.push({
-        periodKey: key.startsWith('period:') ? key.slice('period:'.length) : key,
+        periodKey: period,
         entries: perUser.size,
         earnedPoints: [...perUser.values()].reduce((sum, entry) => sum + entry.points, 0),
       });

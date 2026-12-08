@@ -132,7 +132,7 @@ function withSystemFields(row, dataset, index, tableId) {
 }
 
 /**
- * @param {{ port?: number, now?: Date }} [options]
+ * @param {{ port?: number, now?: Date, academyFixture?: boolean, approvalFixture?: boolean, verificationFailures?: number }} [options]
  */
 export async function startStub(options = {}) {
   const dataset = buildDataset(options.now ?? new Date());
@@ -158,6 +158,8 @@ export async function startStub(options = {}) {
   }
   if (options.approvalFixture) addApprovalFixtures(dataset);
   const sessions = new Map();
+  const verifications = new Map();
+  let verificationFailures = options.verificationFailures ?? 0;
   const journal = [];
   const transactions = new Map();
 
@@ -209,6 +211,42 @@ export async function startStub(options = {}) {
 
     // ---------------------------------------------------------------- conta
     if (segments[0] === 'account') {
+      if (segments.length === 1 && request.method === 'POST') {
+        if (dataset.users.some((user) => user.email === body.email || user.id === body.userId))
+          return failure(response, 409, 'user_already_exists', 'Conta já existe.');
+        const user = {
+          id: body.userId,
+          email: body.email,
+          password: body.password,
+          name: body.name,
+          emailVerification: false,
+        };
+        dataset.users.push(user);
+        return json(response, 201, { $id: user.id, emailVerification: false });
+      }
+
+      if (segments[1] === 'verifications' && segments[2] === 'email') {
+        if (request.method === 'POST') {
+          if (!session) return failure(response, 401, 'user_unauthorized', 'Sessão inválida.');
+          if (verificationFailures > 0) {
+            verificationFailures -= 1;
+            return failure(response, 503, 'general_server_error', 'Envio indisponível.');
+          }
+          const verification = { secret: randomUUID(), url: body.url };
+          verifications.set(session.userId, verification);
+          return json(response, 201, { userId: session.userId });
+        }
+        if (request.method === 'PUT') {
+          const verification = verifications.get(body.userId);
+          const user = dataset.users.find((entry) => entry.id === body.userId);
+          if (!user || !verification || verification.secret !== body.secret)
+            return failure(response, 401, 'user_invalid_token', 'Link inválido.');
+          user.emailVerification = true;
+          verifications.delete(user.id);
+          return json(response, 200, { userId: user.id });
+        }
+      }
+
       if (segments[1] === 'sessions' && segments[2] === 'email' && request.method === 'POST') {
         const user = dataset.users.find((entry) => entry.email === body.email);
         if (!user || user.password !== body.password)
@@ -376,6 +414,7 @@ export async function startStub(options = {}) {
             'social_accounts',
             'audit_logs',
             'audit_log_snapshots',
+            'outbox_events',
           ].includes(tableId)
         ) &&
         request.method !== 'GET'
@@ -519,6 +558,15 @@ export async function startStub(options = {}) {
     termsVersion: CURRENT_TERMS_VERSION,
     dataset,
     journal,
+    verificationLink(email) {
+      const user = dataset.users.find((entry) => entry.email === email);
+      const verification = user && verifications.get(user.id);
+      if (!verification) return null;
+      const url = new URL(verification.url);
+      url.searchParams.set('userId', user.id);
+      url.searchParams.set('secret', verification.secret);
+      return url.href;
+    },
     close: () => new Promise((resolve) => server.close(resolve)),
   };
 }

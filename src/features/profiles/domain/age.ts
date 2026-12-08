@@ -40,7 +40,9 @@ export function latestEligibleBirthDate(
   timeZone = PARTICIPATION_TIME_ZONE,
 ): string {
   const today = civilDateAt(instant, timeZone);
-  return `${today.year - minimumAge}-${pad(today.month)}-${pad(today.day)}`;
+  const eligibleYear = today.year - minimumAge;
+  const lastDay = new Date(Date.UTC(eligibleYear, today.month, 0)).getUTCDate();
+  return `${eligibleYear}-${pad(today.month)}-${pad(Math.min(today.day, lastDay))}`;
 }
 
 export function isAtLeastAge(

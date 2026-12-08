@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { CreatorRemovalForm } from '@/features/accounts/components/creator-removal-form';
 import { Pill } from '@/features/workspace/components/ui/pill';
 import { Block, ScreenHeader } from '@/features/workspace/components/ui/screen';
 import { EmptyState } from '@/features/workspace/components/ui/state';
@@ -7,9 +8,12 @@ import type { CreatorDetail, CreatorSummary } from '@/features/workspace/core';
 import type { AdminOutcome } from '../services/console';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
+import organization from '../styles/creators-organization.module.css';
 import { PointsAdjustForm } from './admin-forms';
 import { dayIn, stampIn } from './format';
 import { Outcome, Table } from './shared';
+
+const number = new Intl.NumberFormat('pt-BR');
 
 /**
  * Diretório de creators.
@@ -25,40 +29,54 @@ export function CreatorsScreen({
   creators: AdminOutcome<{ items: CreatorSummary[]; sampled: boolean }>;
   search: string;
 }) {
+  const resultCount = creators.ok ? creators.value.items.length : null;
   return (
     <div className={styles.stack}>
       <ScreenHeader
         kicker="Administração"
         title="Creators"
-        intro="Quem concluiu o onboarding. A busca olha nome, cidade e nicho; o que não aparece aqui é dado privado que a tela não tem por que mostrar."
+        intro="Busque por nome, cidade ou nicho e abra a ficha da creator."
       />
 
-      <form className={styles.filters} method="get" action="/admin/creators">
-        <div className={styles.filterField}>
-          <label htmlFor="filtro-busca">Buscar</label>
-          <input
-            id="filtro-busca"
-            name="busca"
-            defaultValue={search}
-            placeholder="nome, cidade ou nicho"
-            maxLength={80}
-          />
-        </div>
-        <div className={styles.actions}>
-          <button type="submit" className={`${appStyles.button} ${appStyles.buttonGhost}`}>
-            Buscar
-          </button>
-          {search ? (
-            <Link href="/admin/creators" className={styles.tableLink}>
-              Limpar
-            </Link>
-          ) : null}
-        </div>
-      </form>
+      <div className={organization.toolbar}>
+        <form
+          className={`${styles.filters} ${organization.search}`}
+          role="search"
+          aria-label="Buscar creators"
+          method="get"
+          action="/admin/creators"
+        >
+          <div className={styles.filterField}>
+            <label htmlFor="filtro-busca">Buscar</label>
+            <input
+              id="filtro-busca"
+              name="busca"
+              defaultValue={search}
+              placeholder="Nome, cidade ou nicho"
+              maxLength={80}
+            />
+          </div>
+          <div className={styles.actions}>
+            <button type="submit" className={`${appStyles.button} ${appStyles.buttonGhost}`}>
+              Buscar
+            </button>
+            {search ? (
+              <Link href="/admin/creators" className={styles.tableLink}>
+                Limpar
+              </Link>
+            ) : null}
+          </div>
+        </form>
+        {resultCount !== null ? (
+          <p className={`${styles.counter} ${organization.resultCount}`}>
+            {resultCount} {resultCount === 1 ? 'perfil exibido' : 'perfis exibidos'}
+          </p>
+        ) : null}
+      </div>
 
       <Outcome result={creators} what="a lista de creators">
-        {(value) =>
-          value.items.length === 0 ? (
+        {({ items, sampled }) =>
+          items.length === 0 ? (
             <EmptyState
               title={search ? 'Nenhuma creator com esta busca' : 'Nenhuma creator cadastrada'}
               text={
@@ -68,63 +86,69 @@ export function CreatorsScreen({
               }
             />
           ) : (
-            <Table
-              caption="Creators cadastradas"
-              head={
-                <>
-                  <th>Nome</th>
-                  <th>Nível</th>
-                  <th className={styles.tableNum}>Pontos disponíveis</th>
-                  <th className={styles.tableNum}>Pontos de jornada</th>
-                  <th className={styles.tableNum}>Participações</th>
-                  <th className={styles.tableNum}>Envios</th>
-                  <th>Cadastro</th>
-                  <th />
-                </>
-              }
-            >
-              {value.items.map((creator) => (
-                <tr key={creator.userId}>
-                  <td className={styles.tableWide}>
-                    <Link href={`/admin/creators/${creator.userId}`} className={styles.tableLink}>
-                      {creator.name || creator.userId}
-                    </Link>
-                    {creator.city ? (
-                      <span className={styles.tableMuted}>
-                        {' '}
-                        · {creator.city}
-                        {creator.state ? `/${creator.state}` : ''}
-                      </span>
-                    ) : null}
-                  </td>
-                  <td>{creator.levelName || <span className={styles.tableMuted}>—</span>}</td>
-                  <td className={styles.tableNum}>{creator.availablePoints}</td>
-                  <td className={styles.tableNum}>{creator.journeyPoints}</td>
-                  <td className={styles.tableNum}>{creator.participations}</td>
-                  <td className={styles.tableNum}>{creator.submissions}</td>
-                  <td className={styles.tableNowrap}>{dayIn(creator.onboardingCompletedAt)}</td>
-                  <td className={styles.tableNowrap}>
-                    <Link href={`/admin/creators/${creator.userId}`} className={styles.tableLink}>
-                      Abrir
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </Table>
-          )
-        }
-      </Outcome>
-      <Outcome result={creators} what="a lista de creators">
-        {(value) =>
-          value.sampled ? (
-            <p className={styles.counter}>
-              As contagens de participações e envios foram somadas até 1.000 linhas por tabela. Quem
-              passou disso aparece com o número mínimo — a tela não arredonda para cima.
-            </p>
-          ) : (
-            <p className={styles.counter}>
-              Lista com as 100 creators de cadastro mais recente; a busca roda sobre ela.
-            </p>
+            <div className={organization.directory}>
+              <Table
+                caption="Creators cadastradas"
+                head={
+                  <>
+                    <th scope="col">Nome</th>
+                    <th scope="col">Nível</th>
+                    <th scope="col" className={organization.numeric}>
+                      Pontos disponíveis
+                    </th>
+                    <th scope="col" className={organization.numeric}>
+                      Pontos de jornada
+                    </th>
+                    <th scope="col" className={organization.numeric}>
+                      Participações
+                    </th>
+                    <th scope="col" className={organization.numeric}>
+                      Envios
+                    </th>
+                    <th scope="col">Cadastro</th>
+                    <th scope="col" className={organization.open}>
+                      Ficha
+                    </th>
+                  </>
+                }
+              >
+                {items.map((creator) => (
+                  <tr key={creator.userId} className={organization.row}>
+                    <td className={organization.identity}>
+                      <Link href={`/admin/creators/${creator.userId}`} className={styles.tableLink}>
+                        {creator.name || creator.userId}
+                      </Link>
+                      {creator.city ? (
+                        <span className={organization.city}>
+                          {creator.city}
+                          {creator.state ? ` / ${creator.state}` : ''}
+                        </span>
+                      ) : null}
+                    </td>
+                    <td>{creator.levelName || <span className={styles.tableMuted}>—</span>}</td>
+                    <td className={organization.numeric}>
+                      {number.format(creator.availablePoints)}
+                    </td>
+                    <td className={organization.numeric}>{number.format(creator.journeyPoints)}</td>
+                    <td className={organization.numeric}>
+                      {number.format(creator.participations)}
+                    </td>
+                    <td className={organization.numeric}>{number.format(creator.submissions)}</td>
+                    <td className={styles.tableNowrap}>{dayIn(creator.onboardingCompletedAt)}</td>
+                    <td className={organization.open}>
+                      <Link href={`/admin/creators/${creator.userId}`} className={styles.tableLink}>
+                        Abrir
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+              <p className={styles.counter}>
+                {sampled
+                  ? 'As contagens de participações e envios podem ser parciais. Foram consultados até 1.000 registros por tabela.'
+                  : 'A busca considera os 100 cadastros mais recentes.'}
+              </p>
+            </div>
           )
         }
       </Outcome>
@@ -135,8 +159,10 @@ export function CreatorsScreen({
 /** Ficha da creator: o que a equipe precisa para atender, e o ajuste de pontos. */
 export function CreatorDetailScreen({
   creator,
+  canRemove,
 }: {
   creator: AdminOutcome<{ item: CreatorDetail | null }>;
+  canRemove: boolean;
 }) {
   return (
     <Outcome result={creator} what="a ficha da creator">
@@ -155,14 +181,17 @@ export function CreatorDetailScreen({
             }
           />
         ) : (
-          <CreatorDetail creator={value.item} />
+          <CreatorDetail creator={value.item} canRemove={canRemove} />
         )
       }
     </Outcome>
   );
 }
 
-function CreatorDetail({ creator }: { creator: CreatorDetail }) {
+function CreatorDetail({ creator, canRemove }: { creator: CreatorDetail; canRemove: boolean }) {
+  const removed = creator.status === 'removed';
+  const eligibleForRemoval =
+    canRemove && ['active', 'pending_review', 'rejected'].includes(creator.status);
   return (
     <div className={styles.stack}>
       <ScreenHeader
@@ -178,6 +207,8 @@ function CreatorDetail({ creator }: { creator: CreatorDetail }) {
           </Link>
         }
       />
+
+      {removed ? <p role="status">Participação encerrada. Histórico da creator.</p> : null}
 
       <div className={styles.kpis}>
         <div className={styles.kpi}>
@@ -204,9 +235,16 @@ function CreatorDetail({ creator }: { creator: CreatorDetail }) {
 
       <div className={styles.cols}>
         <div className={styles.stack}>
-          <Block title="Ajuste de pontos">
-            <PointsAdjustForm userId={creator.userId} balance={creator.availablePoints} />
-          </Block>
+          {!removed ? (
+            <Block title="Ajuste de pontos">
+              <PointsAdjustForm userId={creator.userId} balance={creator.availablePoints} />
+            </Block>
+          ) : null}
+          {eligibleForRemoval ? (
+            <Block title="Excluir do programa">
+              <CreatorRemovalForm userId={creator.userId} />
+            </Block>
+          ) : null}
 
           <Block title="Extrato recente">
             {creator.ledger.length ? (

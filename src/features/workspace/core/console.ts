@@ -1,10 +1,22 @@
-import { Query } from 'node-appwrite';
-import { countTableRows, createTableRow, listTableRows, updateTableRow, type Row } from '../../../lib/appwrite/data/contract';
+import { Permission, Query, Role } from 'node-appwrite';
+import {
+  countTableRows,
+  createTableRow,
+  getTableRow,
+  isAbsent,
+  isConflict,
+  listTableRows,
+  updateTableRow,
+  type Row,
+} from '../../../lib/appwrite/data/contract';
 import { rankingTimeZone } from '../domain/ranking';
+import { ledgerPointType } from '../domain/points';
+import { accountApprovalStatus } from '../../accounts/domain/approval';
 import { instantIn } from './catalog';
 import { done, failure, requiresStaff, type CoreContext, type CoreResult } from './context';
 import { rowId } from './ids';
-import { Permission, Role } from 'node-appwrite';
+import { inTransaction } from './transaction';
+import { verifiedDailyPrintId } from './submission-evidence';
 
 /**
  * Leituras da administração.
@@ -84,7 +96,7 @@ async function count(ctx: CoreContext, tableId: string, queries: string[]): Prom
   return countTableRows(ctx.tables, {
     databaseId: ctx.databaseId,
     tableId,
-    queries: [...queries, Query.limit(1)],
+    queries,
   });
 }
 
@@ -113,7 +125,7 @@ function dayEnd(value: string | null | undefined): string | null {
   const raw = (value ?? '').trim();
   if (!raw) return null;
   if (!DAY.test(raw)) return raw;
-  return instantIn(`${raw}T23:59`, rankingTimeZone);
+  return instantIn(`${raw}T23:59:59.999`, rankingTimeZone);
 }
 
 export type CatalogChallenge = {
@@ -197,6 +209,7 @@ export type AdminSubmission = {
 export type AdminSubmissionDetail = AdminSubmission & {
   contentFingerprint: string;
   fileId: string;
+  printAvailable: boolean;
   challengePoints: number;
   history: Array<{
     id: string;
@@ -354,7 +367,9 @@ export async function adminChallenges(
   if (blocked) return blocked;
   const status = (input.status ?? '').trim();
   const queries = [
-    ...(status === '' ? [] : [Query.equal('status', status === 'live' ? LIVE : status)]),
+    ...(status === ''
+      ? [Query.notEqual('status', 'archived')]
+      : [Query.equal('status', status === 'live' ? LIVE : status)]),
     Query.orderDesc('startsAt'),
   ];
   const rows = await page(ctx, 'challenges', queries, input.limit ?? PAGE);
@@ -365,6 +380,7 @@ export async function adminChallenges(
 
 export type DailyActivityDraft = {
   activityId?: string | null;
+  expectedVersion?: number | null;
   name: string;
   platform: string;
   format: string;
@@ -374,14 +390,24 @@ export type DailyActivityDraft = {
   rules: string;
 };
 
-export type AdminDailyActivity = DailyActivityDraft & { activityId: string; version: number };
+export type AdminDailyActivity = Omit<DailyActivityDraft, 'expectedVersion'> & {
+  activityId: string;
+  version: number;
+};
+
+const DAILY_INTEGER_MAX = 2_147_483_647;
 
 function dailyFrom(row: Row): AdminDailyActivity {
   return {
-    activityId: String(row.$id), name: text(row.name), platform: text(row.platform),
-    format: text(row.format), points: integer(row.points),
-    dailyLimit: integer(row.dailyLimit), active: row.active === true,
-    rules: text(row.rules), version: integer(row.version),
+    activityId: String(row.$id),
+    name: text(row.name),
+    platform: text(row.platform),
+    format: text(row.format),
+    points: integer(row.points),
+    dailyLimit: integer(row.dailyLimit),
+    active: row.active === true,
+    rules: text(row.rules),
+    version: integer(row.version),
   };
 }
 
@@ -400,28 +426,72 @@ export async function saveDailyActivity(
 ): Promise<CoreResult<AdminDailyActivity>> {
   const blocked = requiresStaff<AdminDailyActivity>(ctx, 'manage-catalog');
   if (blocked) return blocked;
-  if (!draft.name.trim() || !draft.platform.trim() || !draft.format.trim() ||
-      !Number.isInteger(draft.points) || draft.points < 0 ||
-      !Number.isInteger(draft.dailyLimit) || draft.dailyLimit < 1 ||
-      draft.rules.length > 5000) return failure('invalid');
-  const id = (draft.activityId ?? '').trim() || rowId('daily', draft.name.trim().toLowerCase());
-  const existing = await page(ctx, 'daily_activities', [Query.equal('$id', id)], 1);
+  const activityId = (draft.activityId ?? '').trim();
+  const name = draft.name.trim();
+  const platform = draft.platform.trim();
+  const format = draft.format.trim();
+  const rules = draft.rules.trim();
+  const expectedVersion = draft.expectedVersion ?? -1;
+  if (
+    [name, platform, format].some((value) => !value || value.length > 255) ||
+    !rules ||
+    rules.length > 5000 ||
+    !Number.isInteger(draft.points) ||
+    draft.points < 0 ||
+    draft.points > DAILY_INTEGER_MAX ||
+    !Number.isInteger(draft.dailyLimit) ||
+    draft.dailyLimit < 1 ||
+    draft.dailyLimit > DAILY_INTEGER_MAX ||
+    (activityId &&
+      (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/.test(activityId) ||
+        !Number.isInteger(expectedVersion) ||
+        expectedVersion < 0))
+  )
+    return failure('invalid');
+  const id = activityId || rowId('daily', name.toLowerCase());
   const data = {
-    name: draft.name.trim(), platform: draft.platform.trim(), format: draft.format.trim(),
-    points: draft.points, dailyLimit: draft.dailyLimit, active: draft.active,
-    rules: draft.rules.trim(), updatedAt: ctx.now.toISOString(),
+    name,
+    platform,
+    format,
+    rules,
+    points: draft.points,
+    dailyLimit: draft.dailyLimit,
+    active: draft.active,
+    updatedAt: ctx.now.toISOString(),
   };
-  if (existing[0]) {
-    const version = integer(existing[0].version) + 1;
-    await updateTableRow(ctx.tables, { databaseId: ctx.databaseId, tableId: 'daily_activities',
-      rowId: id, data: { ...data, version },
-      permissions: draft.active ? [Permission.read(Role.users())] : [] });
-    return done(dailyFrom({ ...existing[0], ...data, $id: id, version }));
-  }
-  const created = await createTableRow(ctx.tables, { databaseId: ctx.databaseId,
-    tableId: 'daily_activities', rowId: id, data: { ...data, slug: id, createdAt: ctx.now.toISOString(), version: 1 },
-    permissions: draft.active ? [Permission.read(Role.users())] : [] });
-  return done(dailyFrom(created));
+  return inTransaction(ctx, async ({ transactionId }) => {
+    const row = {
+      databaseId: ctx.databaseId,
+      tableId: 'daily_activities',
+      rowId: id,
+      transactionId,
+    };
+    const permissions = draft.active ? [Permission.read(Role.users())] : [];
+    if (activityId) {
+      const existing = await getTableRow(ctx.tables, row).catch((error: unknown) => {
+        if (isAbsent(error)) return null;
+        throw error;
+      });
+      if (!existing) return failure('not_found');
+      const version = integer(existing.version);
+      if (expectedVersion !== version) return failure('conflict');
+      const updated = { ...data, version: version + 1 };
+      await updateTableRow(ctx.tables, { ...row, data: updated, permissions });
+      return done(dailyFrom({ ...existing, ...updated }));
+    }
+
+    // ID determinístico protege contra criação concorrente com o mesmo nome.
+    // O comando de criação nunca atualiza a atividade que já ocupa esse ID.
+    const created = await createTableRow(ctx.tables, {
+      ...row,
+      data: { ...data, slug: id, createdAt: data.updatedAt, version: 1 },
+      permissions,
+    }).catch((error: unknown) => {
+      if (isConflict(error)) return null;
+      throw error;
+    });
+    return created ? done(dailyFrom(created)) : failure('conflict');
+  });
 }
 
 export async function adminChallenge(
@@ -649,7 +719,14 @@ async function describe(ctx: CoreContext, rows: Row[]): Promise<AdminSubmission[
   const challenges = new Map<string, { name: string; points: number }>();
   const creators = new Map<string, string>();
   const activities = new Map<string, string>();
-  const challengeIds = [...new Set(rows.map((row) => text(row.challengeId)).filter(Boolean))];
+  const challengeIds = [
+    ...new Set(
+      rows
+        .filter((row) => !row.dailyActivityId)
+        .map((row) => text(row.challengeId))
+        .filter(Boolean),
+    ),
+  ];
   const userIds = [...new Set(rows.map((row) => text(row.userId)).filter(Boolean))];
   if (challengeIds.length) {
     const found = await page(ctx, 'challenges', [Query.equal('$id', challengeIds)], PAGE);
@@ -699,7 +776,17 @@ export async function adminSubmission(
   const row = rows[0];
   if (!row) return done(null);
   const [described] = await describe(ctx, [row]);
-  const challenge = await page(ctx, 'challenges', [Query.equal('$id', text(row.challengeId))], 1);
+  const dailyActivityId = text(row.dailyActivityId);
+  const targetId = dailyActivityId || text(row.challengeId);
+  const target =
+    typeof row.pointsSnapshot === 'number' || !targetId
+      ? []
+      : await page(
+          ctx,
+          dailyActivityId ? 'daily_activities' : 'challenges',
+          [Query.equal('$id', targetId)],
+          1,
+        );
   const history = await page(
     ctx,
     'submission_history',
@@ -710,7 +797,9 @@ export async function adminSubmission(
     ...described,
     contentFingerprint: text(row.contentFingerprint),
     fileId: text(row.fileId),
-    challengePoints: typeof row.pointsSnapshot === 'number' ? row.pointsSnapshot : integer(challenge[0]?.points),
+    printAvailable: verifiedDailyPrintId(row, history) !== null,
+    challengePoints:
+      typeof row.pointsSnapshot === 'number' ? row.pointsSnapshot : integer(target[0]?.points),
     history: history.map((entry) => ({
       id: String(entry.$id),
       previousStatus: text(entry.previousStatus),
@@ -731,15 +820,43 @@ export async function adminCreators(
   const blocked = requiresStaff<{ items: CreatorSummary[]; sampled: boolean }>(ctx, 'view-audit');
   if (blocked) return blocked;
   const search = (input.search ?? '').trim().toLowerCase();
-  const profiles = await page(
-    ctx,
-    'profiles',
-    [Query.isNotNull('onboardingCompletedAt'), Query.orderDesc('onboardingCompletedAt')],
-    input.limit ?? PAGE,
-  );
+  const limit = Math.min(Math.max(input.limit ?? PAGE, 1), PAGE);
+  const visibleProfiles: Row[] = [];
+  const statusByUser = new Map<string, ReturnType<typeof accountApprovalStatus>>();
+  let cursor = '';
+  while (visibleProfiles.length < limit) {
+    const profiles = await page(ctx, 'profiles', [
+      Query.isNotNull('onboardingCompletedAt'),
+      Query.select(['$id', 'userId', 'name', 'city', 'state', 'niche', 'onboardingCompletedAt']),
+      Query.orderDesc('onboardingCompletedAt'),
+      Query.orderAsc('$id'),
+      ...(cursor ? [Query.cursorAfter(cursor)] : []),
+    ]);
+    if (!profiles.length) break;
+    const candidates = [...new Set(profiles.map((row) => text(row.userId)).filter(Boolean))];
+    const users = candidates.length
+      ? await page(ctx, 'users', [
+          Query.equal('$id', candidates),
+          Query.select(['$id', 'authUserId', 'status']),
+        ])
+      : [];
+    for (const user of users) {
+      if (user.$id === user.authUserId)
+        statusByUser.set(String(user.$id), accountApprovalStatus(user.status));
+    }
+    for (const profile of profiles) {
+      const userId = text(profile.userId);
+      if (userId && statusByUser.get(userId) !== 'removed') visibleProfiles.push(profile);
+      if (visibleProfiles.length === limit) break;
+    }
+    if (profiles.length < PAGE || visibleProfiles.length === limit) break;
+    const next = text(profiles.at(-1)?.$id);
+    if (!next || next === cursor) return failure('unavailable', true);
+    cursor = next;
+  }
   const levels = await page(ctx, 'creator_levels', [], PAGE);
   const levelNames = new Map(levels.map((row) => [String(row.$id), text(row.name)]));
-  const userIds = [...new Set(profiles.map((row) => text(row.userId)).filter(Boolean))];
+  const userIds = [...new Set(visibleProfiles.map((row) => text(row.userId)).filter(Boolean))];
   // A página de perfis contém as creators mais recentes; a primeira página
   // global de contas pode conter apenas pessoas antigas e produzir saldo zero.
   const accounts = userIds.length
@@ -762,7 +879,7 @@ export async function adminCreators(
   };
   const participationCount = counts(participations.rows);
   const submissionCount = counts(submissions.rows);
-  const items = profiles
+  const items = visibleProfiles
     .filter((row) => {
       if (!search) return true;
       const haystack = `${text(row.name)} ${text(row.city)} ${text(row.niche)}`.toLowerCase();
@@ -781,7 +898,7 @@ export async function adminCreators(
         // cara de resposta, e zero aqui é informação, não ausência.
         availablePoints: integer(account?.availableBalance),
         journeyPoints: integer(account?.qualifyingPoints),
-        status: text(row.onboardingCompletedAt) ? 'active' : 'pending',
+        status: statusByUser.get(userId) ?? 'unavailable',
         onboardingCompletedAt: instant(row.onboardingCompletedAt),
         city: text(row.city),
         state: text(row.state),
@@ -805,7 +922,7 @@ export async function adminCreator(
   const profiles = await page(ctx, 'profiles', [Query.equal('userId', userId)], 1);
   const profile = profiles[0];
   if (!profile) return done(null);
-  const [accounts, levels, socials, participations, submissions, redemptions, ledger] =
+  const [accounts, levels, socials, participations, submissions, redemptions, ledger, users] =
     await Promise.all([
       page(ctx, 'point_accounts', [Query.equal('userId', userId)], 1),
       page(ctx, 'creator_levels', [], PAGE),
@@ -824,6 +941,7 @@ export async function adminCreator(
         [Query.equal('userId', userId), Query.orderDesc('createdAt')],
         PAGE,
       ),
+      page(ctx, 'users', [Query.equal('$id', userId)], 1),
     ]);
   const account = accounts[0];
   const levelNames = new Map(levels.map((row) => [String(row.$id), text(row.name)]));
@@ -839,7 +957,7 @@ export async function adminCreator(
     // Mesma tradução do resumo: coluna do schema → vocabulário da tela.
     availablePoints: integer(account?.availableBalance),
     journeyPoints: integer(account?.qualifyingPoints),
-    status: text(profile.onboardingCompletedAt) ? 'active' : 'pending',
+    status: accountApprovalStatus(users[0]?.authUserId === userId ? users[0].status : null),
     onboardingCompletedAt: instant(profile.onboardingCompletedAt),
     city: text(profile.city),
     state: text(profile.state),
@@ -1039,7 +1157,8 @@ export async function adminReport(
   for (const row of ledger.rows) {
     const amount = integer(row.amount);
     if (amount > 0) granted += amount;
-    else redeemed += -amount;
+    else if (amount < 0 && ledgerPointType(text(row.type), text(row.referenceType)) === 'redeem')
+      redeemed += -amount;
   }
 
   const weekRows: ReportSummary['weeks'] = [];

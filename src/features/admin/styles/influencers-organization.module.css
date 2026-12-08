@@ -1,0 +1,187 @@
+.heading {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.heading > button {
+  align-self: center;
+  max-width: 100%;
+}
+
+.grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  align-items: stretch;
+}
+
+.grid > article {
+  display: flex;
+  flex-direction: column;
+}
+
+.photo {
+  position: relative;
+  aspect-ratio: 10 / 11;
+}
+
+.photo img {
+  object-fit: cover;
+}
+
+.cardBody {
+  flex: 1;
+  gap: 10px;
+  padding: 12px;
+}
+
+.identity h2 {
+  overflow-wrap: anywhere;
+}
+
+.identity span {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 3px 7px;
+  border: 1px solid var(--adm-line);
+  border-radius: 999px;
+  background: var(--app-warm);
+  color: var(--app-navy-soft);
+  font-size: 0.73rem;
+  font-weight: 650;
+}
+
+.photoActions {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
+.photoActions button {
+  min-height: 40px;
+  padding-inline: 8px;
+}
+
+.selected {
+  overflow-wrap: anywhere;
+  color: var(--app-navy-soft);
+  font-size: 0.78rem;
+}
+
+.restore,
+.replace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: var(--app-navy);
+  font: inherit;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.cardBody form .restore,
+.cardBody .replace {
+  justify-content: flex-start;
+}
+
+.replace {
+  align-self: end;
+  border-top: 1px solid var(--adm-line);
+  font-weight: 700;
+}
+
+.restore:hover:not(:disabled),
+.replace:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.restore:disabled,
+.replace:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.notice {
+  margin-bottom: 16px;
+  color: var(--adm-ok);
+  font-size: 0.9rem;
+}
+
+.notice:empty {
+  margin: 0;
+}
+
+.dialog {
+  width: min(480px, calc(100% - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 24px;
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+  background: var(--app-surface-soft);
+  color: var(--app-navy);
+}
+
+.dialog::backdrop {
+  background: color-mix(in srgb, var(--app-navy) 48%, transparent);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 1.42rem;
+}
+
+.dialog .dialogIntro {
+  margin: 8px 0 16px;
+  color: var(--app-navy-soft);
+}
+
+.editor {
+  display: grid;
+  gap: 14px;
+}
+
+.field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  font-weight: 650;
+  font-size: 0.88rem;
+}
+
+.field input {
+  width: 100%;
+  min-height: 42px;
+  padding: 8px 10px;
+  border: 1px solid var(--app-line-strong);
+  border-radius: 8px;
+  background: var(--app-surface);
+  color: var(--app-navy);
+}
+
+.field small {
+  color: var(--app-navy-soft);
+  font-weight: 450;
+}
+
+.editorActions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.editor .error,
+.cardBody form .error {
+  color: var(--adm-stop);
+}
+
+@media (pointer: coarse) {
+  .photoActions button,
+  .restore,
+  .replace {
+    min-height: 44px;
+  }
+}

@@ -2,6 +2,7 @@ import 'server-only';
 import { Query } from 'node-appwrite';
 import { mapSubmission, type Submission } from './challenges';
 import {
+  flag,
   integer,
   listSession,
   loaded,
@@ -25,6 +26,7 @@ export type ContentEntry = Submission &
   SubmissionContext & {
     /** Crédito efetivo do extrato; null quando ainda não há lançamento. */
     awardedPoints: number | null;
+    dailyActivityActive?: boolean;
   };
 
 function mapContext(document: Document): SubmissionContext {
@@ -54,6 +56,32 @@ export async function loadContents(secret: string, userId: string): Promise<Load
   ]);
   if (submissionResult.state !== 'ok' || contextResult.state !== 'ok')
     return unavailable<ContentEntry>();
+
+  const dailyIds = [
+    ...new Set(
+      submissionResult.items.flatMap((submission) =>
+        submission.dailyActivityId ? [submission.dailyActivityId] : [],
+      ),
+    ),
+  ];
+  const dailyContexts = dailyIds.length
+    ? await listSession(
+        secret,
+        SCOPE,
+        'daily_activities',
+        (document) => ({
+          id: text(document.$id),
+          name: text(document.name),
+          active: flag(document.active),
+        }),
+        { queries: [Query.equal('$id', dailyIds)], limit: dailyIds.length },
+      )
+    : loaded([]);
+  const byActivity = new Map(
+    dailyContexts.state === 'ok'
+      ? dailyContexts.items.map((activity) => [activity.id, activity])
+      : [],
+  );
 
   const approvedIds = submissionResult.items
     .filter((submission) => submission.status === 'approved')
@@ -94,15 +122,21 @@ export async function loadContents(secret: string, userId: string): Promise<Load
     );
   }
   return loaded(
-    submissionResult.items.map((submission) => ({
-      ...submission,
-      awardedPoints: bySubmission.get(submission.id) ?? null,
-      ...(byChallenge.get(submission.challengeId) ?? {
-        challengeId: submission.challengeId,
-        challengeName: '',
-        challengeSlug: '',
-        challengePoints: 0,
-      }),
-    })),
+    submissionResult.items.map((submission) => {
+      const activity = submission.dailyActivityId
+        ? byActivity.get(submission.dailyActivityId)
+        : null;
+      return {
+        ...submission,
+        awardedPoints: bySubmission.get(submission.id) ?? null,
+        ...(byChallenge.get(submission.challengeId) ?? {
+          challengeId: submission.challengeId,
+          challengeName: activity?.name || (submission.dailyActivityId ? 'Atividade diária' : ''),
+          challengeSlug: '',
+          challengePoints: submission.pointsSnapshot ?? 0,
+        }),
+        dailyActivityActive: activity?.active === true,
+      };
+    }),
   );
 }

@@ -1,17 +1,17 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
+import { cookies } from 'next/headers';
+import { Query, Teams } from 'node-appwrite';
 import { databaseId, operationsConfigured, opsTables } from '@/lib/appwrite/data';
+import { SESSION_COOKIE, sessionClient } from '@/lib/appwrite/server';
+import { getEnvironment } from '@/lib/env/server';
 import { requireStaff } from '@/lib/security/authorization';
 import type { CoreContext } from '@/features/workspace/core/context';
 import { loadCreatorApplications } from '../core/approval';
-import type { ReviewedAccountStatus, CreatorApplication } from '../domain/approval';
+import type { CreatorApplicationPage, ReviewedAccountStatus } from '../domain/approval';
 
-export type ApprovalList = {
-  items: CreatorApplication[];
-  nextCursor: string | null;
-  scanned: number;
-};
-export type ApprovalListResult = { ok: true; value: ApprovalList } | { ok: false; message: string };
+export type ApprovalListResult =
+  { ok: true; value: CreatorApplicationPage } | { ok: false; message: string };
 
 export async function approvalAdministrationContext(): Promise<CoreContext | null> {
   const { user, roles } = await requireStaff('review-creators');
@@ -23,6 +23,17 @@ export async function approvalAdministrationContext(): Promise<CoreContext | nul
     now: new Date(),
     correlationId: randomUUID(),
   };
+}
+
+/** A listagem de sessão só devolve as memberships do alvo pelo filtro do Appwrite. */
+export async function creatorHasStaffMembership(userId: string): Promise<boolean> {
+  const secret = (await cookies()).get(SESSION_COOKIE)?.value;
+  if (!secret) throw new Error('admin_session_required');
+  const members = await new Teams(sessionClient(secret)).listMemberships({
+    teamId: getEnvironment().APPWRITE_ADMIN_TEAM_ID,
+    queries: [Query.equal('userId', userId), Query.limit(1)],
+  });
+  return members.total > 0 || members.memberships.length > 0;
 }
 
 export async function loadAdminCreatorApplications(input: {

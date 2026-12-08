@@ -1,11 +1,13 @@
 import 'server-only';
 import { Query } from 'node-appwrite';
-import { functionsOnline } from './commands';
-import type { DailyActivity } from '@/features/regulation/daily-activities';
+import { mediaConfigured } from '@/lib/appwrite/media';
+import { functionsOnline, operationsOnline } from './commands';
+import { brasiliaDate, type DailyActivity } from '@/features/regulation/daily-activities';
 import { challengeBucket, type ChallengeTab } from '../domain/status';
-import { isVisibleToCreators } from '../domain/catalog';
+import { challengeEnded, isVisibleToCreators } from '../domain/catalog';
 import { parseRequirementConfig, type RequirementConfig } from '../domain/requirements';
 import {
+  countSession,
   first,
   flag,
   integer,
@@ -21,28 +23,49 @@ import {
 
 const SCOPE = 'desafios';
 
-export async function loadDailyActivities(secret: string, userId: string): Promise<DailyActivity[]> {
-  const result = await listSession(secret, SCOPE, 'daily_activities', (document) => ({
-    id: text(document.$id),
-    name: text(document.name),
-    platform: text(document.platform),
-    format: text(document.format),
-    points: integer(document.points),
-    dailyLimit: integer(document.dailyLimit),
-    active: flag(document.active),
-    rules: text(document.rules),
-  }), { queries: [Query.equal('active', true), Query.orderAsc('name')], limit: 100 });
-  if (result.state !== 'ok') return [];
-  const submissions = await listSession(secret, SCOPE, 'challenge_submissions', (document) => ({
-    activityId: text(document.dailyActivityId),
-    status: text(document.status),
-    submittedAt: text(document.submittedAt),
-  }), { queries: [Query.equal('userId', userId), Query.orderDesc('submittedAt')], limit: 100 });
-  if (submissions.state !== 'ok') return result.items;
-  const latest = new Map<string, string>();
-  for (const submission of submissions.items)
-    if (submission.activityId && !latest.has(submission.activityId)) latest.set(submission.activityId, submission.status);
-  return result.items.map((item) => ({ ...item, submissionStatus: latest.get(item.id) ?? null }));
+export async function loadDailyActivities(
+  secret: string,
+  userId: string,
+  now: Date,
+): Promise<DailyActivity[] | null> {
+  const result = await listSession(
+    secret,
+    SCOPE,
+    'daily_activities',
+    (document) => ({
+      id: text(document.$id),
+      name: text(document.name),
+      platform: text(document.platform),
+      format: text(document.format),
+      points: integer(document.points),
+      dailyLimit: integer(document.dailyLimit),
+      active: flag(document.active),
+      rules: text(document.rules),
+    }),
+    { queries: [Query.equal('active', true), Query.orderAsc('name')], limit: 100 },
+  );
+  if (result.state !== 'ok') return null;
+
+  const date = brasiliaDate(now);
+  const activities: DailyActivity[] = [];
+  const batchSize = 10;
+  for (let offset = 0; offset < result.items.length; offset += batchSize) {
+    const batch = result.items.slice(offset, offset + batchSize);
+    activities.push(
+      ...(await Promise.all(
+        batch.map(async (item) => ({
+          ...item,
+          submittedToday: await countSession(secret, SCOPE, 'challenge_submissions', [
+            Query.equal('dailyActivityId', item.id),
+            Query.equal('userId', userId),
+            Query.equal('activityDate', date),
+            Query.notEqual('status', 'rejected'),
+          ]),
+        })),
+      )),
+    );
+  }
+  return activities;
 }
 
 export type Challenge = {
@@ -68,6 +91,8 @@ export type Participation = { id: string; challengeId: string; status: string; j
 export type Submission = {
   id: string;
   challengeId: string;
+  dailyActivityId?: string | null;
+  pointsSnapshot?: number | null;
   status: string;
   submittedAt: string;
   revision: number;
@@ -123,6 +148,8 @@ export function mapSubmission(document: Document): Submission {
   return {
     id: text(document.$id),
     challengeId: text(document.challengeId),
+    dailyActivityId: optionalText(document.dailyActivityId),
+    pointsSnapshot: optionalInteger(document.pointsSnapshot),
     status: text(document.status),
     submittedAt: text(document.submittedAt),
     revision: integer(document.revision),
@@ -178,12 +205,13 @@ function join(
   challenge: Challenge,
   participation: Participation | null,
   submission: Submission | null,
+  now: Date,
 ): ChallengeView {
   return {
     ...challenge,
     participation,
     submission,
-    bucket: challengeBucket({ participation, submission }),
+    bucket: challengeBucket({ participation, submission, ended: challengeEnded(challenge, now) }),
   };
 }
 
@@ -197,6 +225,7 @@ function join(
 export async function loadChallenges(
   secret: string,
   userId: string,
+  now: Date,
 ): Promise<Loaded<ChallengeView>> {
   const [catalogResult, participationResult, submissionResult] = await Promise.all([
     catalog(secret),
@@ -229,8 +258,9 @@ export async function loadChallenges(
       .filter((challenge) => isVisibleToCreators(challenge.status))
       .sort(byStart)
       .map((challenge) =>
-        join(challenge, byChallenge.get(challenge.id) ?? null, latest.get(challenge.id) ?? null),
-      ),
+        join(challenge, byChallenge.get(challenge.id) ?? null, latest.get(challenge.id) ?? null, now),
+      )
+      .filter((challenge) => challenge.bucket !== 'available' || !challengeEnded(challenge, now)),
   );
 }
 
@@ -252,6 +282,10 @@ export function participationEnabled(): boolean {
   return functionsOnline();
 }
 
+export function dailySubmissionEnabled(): boolean {
+  return operationsOnline() && mediaConfigured();
+}
+
 /**
  * Detalhe por slug. `challenge_requirements` é lido só quando o desafio existe,
  * e o requisito exibido é exatamente o cadastrado — nada é inferido do briefing.
@@ -260,6 +294,7 @@ export async function loadChallengeDetail(
   secret: string,
   userId: string,
   slug: string,
+  now: Date,
 ): Promise<ChallengeDetail> {
   const found = await listSession(secret, SCOPE, 'challenges', mapChallenge, {
     queries: [Query.equal('slug', slug)],
@@ -295,5 +330,5 @@ export async function loadChallengeDetail(
     (latest, entry) => (!latest || entry.revision >= latest.revision ? entry : latest),
     null,
   );
-  return { challenge: loaded([join(challenge, first(participation), current)]), requirements };
+  return { challenge: loaded([join(challenge, first(participation), current, now)]), requirements };
 }

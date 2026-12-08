@@ -6,6 +6,7 @@ import type { AuditEntry } from '@/features/workspace/core';
 import type { AdminOutcome } from '../services/console';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
+import organization from '../styles/overview-organization.module.css';
 import { auditActionLabel, entityLabel } from './audit';
 import { stampIn } from './format';
 import { Kpi, Outcome, Table } from './shared';
@@ -26,23 +27,17 @@ export function OverviewScreen({
   audit: AdminOutcome<{ items: AuditEntry[] }>;
 }) {
   return (
-    <div className={styles.stack}>
+    <div className={`${styles.stack} ${organization.overview}`}>
       <ScreenHeader
         kicker="Administração"
         title="Visão geral"
         intro="Acompanhe o que está no ar e encontre rapidamente o que precisa da equipe."
+        className={organization.header}
       />
       <Outcome result={overview} what="os números da operação">
         {(counts) => (
           <>
-            <div className={styles.kpis}>
-              <Kpi
-                label="Desafios ativos"
-                value={counts.challengesLive}
-                hint="Publicados e dentro da janela"
-                href="/admin/desafios?estado=live"
-                icon={Sparkles}
-              />
+            <div className={organization.kpis}>
               <Kpi
                 label="Submissões pendentes"
                 value={counts.submissionsPending}
@@ -50,13 +45,6 @@ export function OverviewScreen({
                 href="/admin/submissoes?estado=pending"
                 icon={Inbox}
                 attention
-              />
-              <Kpi
-                label="Creators cadastradas"
-                value={counts.creators}
-                hint="Com onboarding concluído"
-                href="/admin/creators"
-                icon={UsersRound}
               />
               <Kpi
                 label="Resgates pendentes"
@@ -67,6 +55,20 @@ export function OverviewScreen({
                 attention
               />
               <Kpi
+                label="Desafios publicados"
+                value={counts.challengesLive}
+                hint="No catálogo"
+                href="/admin/desafios?estado=live"
+                icon={Sparkles}
+              />
+              <Kpi
+                label="Creators cadastradas"
+                value={counts.creators}
+                hint="Cadastro concluído"
+                href="/admin/creators"
+                icon={UsersRound}
+              />
+              <Kpi
                 label="Recompensas ativas"
                 value={counts.rewardsLive}
                 hint="No catálogo das creators"
@@ -75,22 +77,28 @@ export function OverviewScreen({
               />
             </div>
 
-            <div className={styles.cols}>
-              <Block title="O que espera a equipe">
+            <div className={`${styles.cols} ${organization.sections}`}>
+              <Block title="O que espera a equipe" className={organization.work}>
                 <Table
                   caption="Fila de trabalho da administração"
                   head={
                     <>
-                      <th>Frente</th>
-                      <th className={styles.tableNum}>Abertos</th>
-                      <th>Abrir</th>
+                      <th scope="col">Frente</th>
+                      <th scope="col" className={`${styles.tableNum} ${organization.count}`}>
+                        Abertos
+                      </th>
+                      <th scope="col" className={organization.action}>
+                        Ação
+                      </th>
                     </>
                   }
                 >
                   <tr>
-                    <td>Envios aguardando decisão</td>
-                    <td className={styles.tableNum}>{counts.submissionsPending}</td>
                     <td>
+                      <strong>Envios aguardando decisão</strong>
+                    </td>
+                    <td className={styles.tableNum}>{counts.submissionsPending}</td>
+                    <td className={organization.action}>
                       <Link className={styles.tableLink} href="/admin/submissoes?estado=pending">
                         Moderar
                       </Link>
@@ -99,29 +107,33 @@ export function OverviewScreen({
                   <tr>
                     <td>Envios com revisão solicitada</td>
                     <td className={styles.tableNum}>{counts.submissionsRevision}</td>
-                    <td>
+                    <td className={organization.action}>
                       <Link
                         className={styles.tableLink}
                         href="/admin/submissoes?estado=revision_requested"
                       >
-                        Ver
+                        Ver revisões
                       </Link>
                     </td>
                   </tr>
                   <tr>
                     <td>Resgates solicitados</td>
                     <td className={styles.tableNum}>{counts.redemptionsRequested}</td>
-                    <td className={styles.tableMuted}>Sem tela de expedição</td>
+                    <td className={`${styles.tableMuted} ${organization.action}`}>
+                      <span aria-hidden="true">—</span>
+                    </td>
                   </tr>
                   <tr>
                     <td>Resgates em processamento</td>
                     <td className={styles.tableNum}>{counts.redemptionsProcessing}</td>
-                    <td className={styles.tableMuted}>Sem tela de expedição</td>
+                    <td className={`${styles.tableMuted} ${organization.action}`}>
+                      <span aria-hidden="true">—</span>
+                    </td>
                   </tr>
                   <tr>
                     <td>Desafios em rascunho</td>
                     <td className={styles.tableNum}>{counts.challengesDraft}</td>
-                    <td>
+                    <td className={organization.action}>
                       <Link className={styles.tableLink} href="/admin/desafios?estado=draft">
                         Revisar
                       </Link>
@@ -130,16 +142,15 @@ export function OverviewScreen({
                   <tr>
                     <td>Recompensas em rascunho</td>
                     <td className={styles.tableNum}>{counts.rewardsDraft}</td>
-                    <td>
+                    <td className={organization.action}>
                       <Link className={styles.tableLink} href="/admin/recompensas?estado=draft">
                         Revisar
                       </Link>
                     </td>
                   </tr>
                 </Table>
-                <p className={styles.formHint}>
-                  Resgate ainda não tem tela de expedição: o status existe no schema e o valor está
-                  contado, mas mudar o status de um resgate ainda não é operação desta tela.
+                <p className={`${styles.formHint} ${organization.redemptionNote}`}>
+                  A expedição de resgates ainda não tem uma tela própria.
                 </p>
               </Block>
 
@@ -154,13 +165,15 @@ export function OverviewScreen({
                 <Outcome result={audit} what="as últimas ações administrativas">
                   {(value) =>
                     value.items.length ? (
-                      <ul className={styles.timeline}>
+                      <ul className={`${styles.timeline} ${organization.timeline}`}>
                         {value.items.map((entry) => (
                           <li key={entry.id} className={styles.timelineItem}>
                             <p className={styles.timelineHead}>{auditActionLabel(entry.action)}</p>
-                            <p className={styles.timelineMeta}>
-                              {entityLabel(entry.entityType)} · {entry.entityId.slice(0, 12)} ·{' '}
-                              {stampIn(entry.occurredAt)}
+                            <p className={`${styles.timelineMeta} ${organization.eventMeta}`}>
+                              <span>
+                                {entityLabel(entry.entityType)} · {entry.entityId.slice(0, 12)}
+                              </span>
+                              <time dateTime={entry.occurredAt}>{stampIn(entry.occurredAt)}</time>
                             </p>
                             {entry.reason ? (
                               <p className={styles.timelineReason}>{entry.reason}</p>
@@ -189,7 +202,7 @@ export function OverviewScreen({
 export function OverviewSkeleton() {
   return (
     <div className={styles.stack} aria-hidden="true">
-      <div className={styles.kpis}>
+      <div className={organization.kpis}>
         {Array.from({ length: 5 }, (_, index) => (
           <div key={index} className={styles.kpi}>
             <div

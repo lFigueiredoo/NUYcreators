@@ -23,7 +23,13 @@ import {
   commandSaveReward,
 } from './console';
 import { discardUploaded, imageForForm, retireReplaced } from './media';
-import { removeInfluencerImage, saveInfluencerImage } from './influencers';
+import { changeInfluencerRoster, readStoredInfluencers } from './influencers';
+import { influencerByHandle } from '@/features/public-landing/influencers';
+import {
+  checkInfluencerChange,
+  normalizeInfluencerHandle,
+} from '@/features/public-landing/influencer-roster';
+import { operationsConfigured } from '@/lib/appwrite/data';
 
 /**
  * Server Actions da administração.
@@ -100,7 +106,11 @@ function challengeDraft(data: FormData): ChallengeDraft {
     endsAt: field(data, 'endsAt'),
     points: integerField(data, 'points'),
     imageFileId: field(data, 'imageFileId'),
-    requiredLevelId: field(data, 'requiredLevelId'),
+    // Política vigente: todas as creators participam, sem exigência de nível. O
+    // formulário não oferece o campo e a gravação sai sempre sem nível — o que
+    // também limpa, na próxima edição, nível gravado antes desta regra. A
+    // conferência em `core/join.ts` continua lá para quando o nível voltar a valer.
+    requiredLevelId: '',
     participantLimit: numberField(data, 'participantLimit'),
     campaignId: field(data, 'campaignId'),
     productId: field(data, 'productId'),
@@ -159,8 +169,7 @@ export async function challengeSaveAction(
   });
   if (!image.ok) return { message: image.message };
   draft.imageFileId = image.fileId;
-  // "Salvar rascunho" e "Publicar" são o MESMO formulário com intenções
-  // diferentes: o rascunho não aparece para ninguém até a publicação.
+  // Só a intenção explícita de publicar muda o estado de um desafio existente.
   const publish = field(data, 'intent') === 'publish';
   // O id do desafio é derivado do slug no núcleo: o formulário manda o conteúdo, e
   // o identificador volta na resposta — é ele que diz qual página revalidar.
@@ -190,37 +199,90 @@ export async function challengeSaveAction(
   return { message: outcome.message, success: true };
 }
 
+function rosterError(code: string) {
+  if (code === 'duplicate_content') return 'Este perfil já aparece na landing.';
+  if (code === 'conflict') return 'A lista mudou. Recarregue a página antes de salvar.';
+  return 'Não foi possível confirmar a alteração. Recarregue a página e confira a lista.';
+}
+
 export async function influencerImageAction(
   _previous: FormState,
   data: FormData,
 ): Promise<FormState> {
   if (!(await allowedRequest())) return { message: DENIED };
-  await requireStaff('manage-catalog');
-  const handle = field(data, 'handle');
-  const currentFileId = field(data, 'currentFileId');
-  const remove = field(data, 'remove') === 'true';
-  if (!handle) return { message: 'Influencer não identificada. Recarregue a página.' };
+  const { user, roles } = await requireStaff('manage-catalog');
+  if (!operationsConfigured())
+    return { message: 'A edição de influenciadoras está indisponível neste ambiente.' };
+
+  const intent = field(data, 'intent');
+  if (intent !== 'add' && intent !== 'replace' && intent !== 'photo' && intent !== 'restore')
+    return { message: 'Ação não reconhecida.' };
+
+  const currentHandle = intent === 'add' ? '' : field(data, 'handle');
+  if (
+    intent !== 'add' &&
+    (!currentHandle || normalizeInfluencerHandle(currentHandle) !== currentHandle)
+  )
+    return { message: 'Influenciadora não identificada. Recarregue a página.' };
+
+  const editingProfile = intent === 'add' || intent === 'replace';
+  const handle = editingProfile
+    ? normalizeInfluencerHandle(field(data, 'newHandle'))
+    : currentHandle;
+  if (!handle) return { message: 'Informe um @ do Instagram com até 30 caracteres.' };
+  if (intent === 'replace' && handle === currentHandle)
+    return { message: 'Informe o @ da nova influenciadora.' };
+
+  const restore = intent === 'restore';
+  const expectedFileId = intent === 'add' ? '' : field(data, 'currentFileId');
+  if (restore && (!influencerByHandle(handle) || !expectedFileId))
+    return { message: 'Este perfil precisa manter uma foto na landing.' };
+
+  const file = fileField(data, 'image');
+  if (!restore && !file) return { message: 'Escolha uma foto para salvar.' };
+
+  const change = { currentHandle, expectedFileId, handle };
+  try {
+    const conflict = checkInfluencerChange(await readStoredInfluencers(), change);
+    if (conflict) return { message: rosterError(conflict) };
+  } catch {
+    return { message: 'Não foi possível consultar a lista. Tente novamente em instantes.' };
+  }
+
   const image = await imageForForm({
-    file: fileField(data, 'image'),
-    keep: currentFileId,
-    clear: remove,
+    file: restore ? null : file,
+    keep: expectedFileId,
+    clear: restore,
+    landingPhoto: true,
   });
   if (!image.ok) return { message: image.message };
+
   let persisted = false;
   try {
-    if (image.fileId) await saveInfluencerImage(handle, image.fileId);
-    else await removeInfluencerImage(handle);
+    const result = await changeInfluencerRoster(
+      { userId: user.$id, roles },
+      { ...change, fileId: image.fileId },
+    );
+    if (!result.ok) return { message: rosterError(result.failure.code) };
     persisted = true;
+  } catch {
+    return { message: rosterError('unavailable') };
   } finally {
-    if (!persisted) await discardUploaded(image.uploaded);
+    // Um commit sem resposta pode ter sido aplicado, então a conferência vale
+    // também para o arquivo recém-enviado antes de qualquer exclusão.
+    if (!persisted) await retireReplaced(image.uploaded, '');
   }
+
   await retireReplaced(image.replaced, image.fileId);
   revalidatePath('/admin/influencers');
   revalidatePath('/');
-  return {
-    message: remove ? 'Foto removida da landing.' : 'Foto da influencer atualizada.',
-    success: true,
+  const messages = {
+    add: 'Influenciadora adicionada à landing.',
+    replace: 'Influenciadora substituída na landing.',
+    photo: 'Foto da influenciadora atualizada.',
+    restore: 'Foto padrão restaurada.',
   };
+  return { message: messages[intent], success: true };
 }
 
 export async function challengeStatusAction(

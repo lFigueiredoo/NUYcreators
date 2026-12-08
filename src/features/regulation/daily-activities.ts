@@ -1,5 +1,8 @@
 import { rankingTimeZone } from '@/features/workspace/domain/ranking';
 
+export const DAILY_UPLOAD_SOURCE = 'daily_web_upload';
+export const DAILY_ROW_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,35}$/;
+
 export type DailyActivity = {
   id: string;
   name: string;
@@ -9,7 +12,7 @@ export type DailyActivity = {
   dailyLimit: number;
   active: boolean;
   rules: string;
-  submissionStatus?: string | null;
+  submittedToday: number | null;
 };
 
 /** The business day used by both the limit check and moderation reports. */
