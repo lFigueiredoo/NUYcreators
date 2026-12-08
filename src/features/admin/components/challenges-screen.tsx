@@ -27,6 +27,7 @@ export const challengeTabs = [
   { id: 'live', label: 'Publicados' },
   { id: 'draft', label: 'Rascunhos' },
   { id: 'closed', label: 'Encerrados' },
+  { id: 'archived', label: 'Arquivados' },
 ] as const;
 
 export type ChallengeTab = (typeof challengeTabs)[number]['id'];
@@ -234,7 +235,6 @@ function ChallengeDetail({
     endsAt: wallClockValue(challenge.endsAt, timeZone),
     points: String(challenge.points),
     imageFileId: challenge.imageFileId,
-    requiredLevelId: challenge.requiredLevelId,
     participantLimit: challenge.participantLimit === null ? '' : String(challenge.participantLimit),
     campaignId: challenge.campaignId,
     productId: challenge.productId,
@@ -276,7 +276,12 @@ function ChallengeDetail({
           <Block title="Editar">
             <Outcome result={choices} what="os níveis, campanhas e produtos do catálogo">
               {(options) => (
-                <ChallengeForm values={values} choices={options} mediaEnabled={mediaEnabled} />
+                <ChallengeForm
+                  values={values}
+                  choices={options}
+                  mediaEnabled={mediaEnabled}
+                  status={challenge.status}
+                />
               )}
             </Outcome>
           </Block>

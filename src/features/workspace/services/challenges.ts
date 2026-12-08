@@ -4,7 +4,7 @@ import { mediaConfigured } from '@/lib/appwrite/media';
 import { functionsOnline, operationsOnline } from './commands';
 import { brasiliaDate, type DailyActivity } from '@/features/regulation/daily-activities';
 import { challengeBucket, type ChallengeTab } from '../domain/status';
-import { isVisibleToCreators } from '../domain/catalog';
+import { challengeEnded, isVisibleToCreators } from '../domain/catalog';
 import { parseRequirementConfig, type RequirementConfig } from '../domain/requirements';
 import {
   countSession,
@@ -205,12 +205,13 @@ function join(
   challenge: Challenge,
   participation: Participation | null,
   submission: Submission | null,
+  now: Date,
 ): ChallengeView {
   return {
     ...challenge,
     participation,
     submission,
-    bucket: challengeBucket({ participation, submission }),
+    bucket: challengeBucket({ participation, submission, ended: challengeEnded(challenge, now) }),
   };
 }
 
@@ -224,6 +225,7 @@ function join(
 export async function loadChallenges(
   secret: string,
   userId: string,
+  now: Date,
 ): Promise<Loaded<ChallengeView>> {
   const [catalogResult, participationResult, submissionResult] = await Promise.all([
     catalog(secret),
@@ -256,8 +258,9 @@ export async function loadChallenges(
       .filter((challenge) => isVisibleToCreators(challenge.status))
       .sort(byStart)
       .map((challenge) =>
-        join(challenge, byChallenge.get(challenge.id) ?? null, latest.get(challenge.id) ?? null),
-      ),
+        join(challenge, byChallenge.get(challenge.id) ?? null, latest.get(challenge.id) ?? null, now),
+      )
+      .filter((challenge) => challenge.bucket !== 'available' || !challengeEnded(challenge, now)),
   );
 }
 
@@ -291,6 +294,7 @@ export async function loadChallengeDetail(
   secret: string,
   userId: string,
   slug: string,
+  now: Date,
 ): Promise<ChallengeDetail> {
   const found = await listSession(secret, SCOPE, 'challenges', mapChallenge, {
     queries: [Query.equal('slug', slug)],
@@ -326,5 +330,5 @@ export async function loadChallengeDetail(
     (latest, entry) => (!latest || entry.revision >= latest.revision ? entry : latest),
     null,
   );
-  return { challenge: loaded([join(challenge, first(participation), current)]), requirements };
+  return { challenge: loaded([join(challenge, first(participation), current, now)]), requirements };
 }

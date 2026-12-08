@@ -17,9 +17,9 @@ import {
 } from 'lucide-react';
 import { dailyChallenges } from '@/features/regulation/daily-challenges';
 import type { DailyActivity } from '@/features/regulation/daily-activities';
+import { challengeEnded } from '../domain/catalog';
 import {
   deadlineLabel,
-  deadlinePassed,
   longDate,
   notStarted,
   plural,
@@ -32,7 +32,6 @@ import { configEntries, requirementLabel } from '../domain/requirements';
 import {
   COMING_VIEW,
   ENDED_VIEW,
-  challengeBucket,
   challengeTabs,
   participationView,
   submissionView,
@@ -67,8 +66,8 @@ const EMPTY: Record<ChallengeTab, EmptyCopy> = {
     text: 'Quando você enviar um conteúdo, o acompanhamento da avaliação aparece aqui.',
   },
   done: {
-    title: 'Nenhum desafio concluído ainda.',
-    text: 'Os desafios aprovados ficam registrados nesta aba com os pontos conquistados.',
+    title: 'Nenhum desafio no histórico.',
+    text: 'Os desafios que você concluiu ou que foram encerrados durante sua participação aparecem aqui.',
   },
 };
 
@@ -227,13 +226,15 @@ function emptyCopy(tab: ChallengeTab, counts: Record<ChallengeTab, number>): Emp
   const parts: string[] = [];
   if (counts.joined) parts.push(`${counts.joined} em andamento`);
   if (counts.in_review) parts.push(`${counts.in_review} em análise`);
-  if (counts.done) parts.push(`${counts.done} ${plural(counts.done, 'concluído', 'concluídos')}`);
+  if (counts.done) parts.push(`${counts.done} no histórico`);
   return {
     title: 'Nenhum desafio aberto agora.',
     text: `Você já participou dos desafios publicados pela comunidade — ${parts.join(' · ')}. Quando a equipe NUY publicar um novo desafio, ele aparece aqui com prazo, requisitos e Pontos NUY.`,
     action: counts.in_review
-      ? { href: '/app/desafios?aba=in_review', label: 'Acompanhar o que está em análise' }
-      : { href: '/app/desafios?aba=done', label: 'Ver meus desafios' },
+      ? { href: '/app/desafios?aba=in_review', label: 'Acompanhar envios em análise' }
+      : counts.joined
+        ? { href: '/app/desafios?aba=joined', label: 'Ver minhas participações' }
+        : { href: '/app/desafios?aba=done', label: 'Ver meu histórico' },
   };
 }
 
@@ -497,18 +498,18 @@ export function ChallengeDetailScreen({
       </>
     );
 
-  const deadline = deadlineLabel(challenge.endsAt, now);
-  const coming = notStarted(challenge.startsAt, now);
-  const ended = deadlinePassed(challenge.endsAt, now);
-  const bucket = challengeBucket(challenge);
+  const ended = challengeEnded(challenge, now);
+  const deadline = ended ? ENDED_VIEW.label : deadlineLabel(challenge.endsAt, now);
+  const coming = !ended && notStarted(challenge.startsAt, now);
+  const { bucket } = challenge;
   const pill = challenge.submission
     ? submissionView(challenge.submission.status)
-    : challenge.participation
-      ? participationView(challenge.participation.status)
-      : coming
-        ? COMING_VIEW
-        : ended
-          ? ENDED_VIEW
+    : ended
+      ? ENDED_VIEW
+      : challenge.participation
+        ? participationView(challenge.participation.status)
+        : coming
+          ? COMING_VIEW
           : null;
   const rules = [
     challenge.platform ? ['Plataforma', platformLabel(challenge.platform)] : null,
@@ -614,7 +615,7 @@ export function ChallengeDetailScreen({
             <p className={styles.metaValue}>
               <CalendarClock size={15} aria-hidden="true" /> {deadline ?? 'Sem prazo definido'}
             </p>
-            {challenge.startsAt ? (
+            {challenge.startsAt && !ended ? (
               // "Aberto desde 01 de novembro de 2026" numa linha cuja janela ainda
               // não abriu é uma frase falsa — e era ela que acompanhava o botão de
               // entrar que o servidor recusa. Quem ainda não começou diz quando

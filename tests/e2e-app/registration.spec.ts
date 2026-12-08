@@ -155,6 +155,18 @@ test('preserva o cadastro, permite a correção após uma recusa e só libera o 
     await application.getByRole('radio', { name: 'Aprovar conta' }).check();
     await application.getByRole('button', { name: 'Confirmar aprovação' }).click();
     await expect(admin.getByText('Conta aprovada.', { exact: false })).toBeVisible();
+    const userId = stack.stub.dataset.users.find((user) => user.email === email)?.id;
+    expect(userId).toBeTruthy();
+    expect(stack.stub.dataset.tables.outbox_events).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          type: 'creator.application_approved',
+          eventKey: `creator.application_approved:${userId}`,
+          payloadJson: JSON.stringify({ userId, panelUrl: `${stack.origin}/app` }),
+          status: 'pending',
+        }),
+      ]),
+    );
   } finally {
     await adminContext.close();
   }

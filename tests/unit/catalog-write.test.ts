@@ -210,6 +210,28 @@ describe('o que a edição grava no banco', () => {
     expect(db.lastWrite('challenges')?.permissions).toEqual(live);
   });
 
+  it('editar sem nível apaga o nível gravado antes da regra "todas participam"', async () => {
+    // O desafio de Natal nasceu exigindo "criadora" (501+ pts) e toda entrada
+    // voltava `level_required`. O formulário agora manda sempre sem nível; a
+    // linha precisa sair com o campo ZERADO, não com o valor antigo preservado.
+    const db = ledger({
+      challenges: challengeRow('published', 2).map((row) => ({
+        ...row,
+        requiredLevelId: 'criadora',
+      })),
+    });
+    const saved = await saveChallenge(context(db.api), {
+      draft: challenge('Desafio aberto a todas'),
+      publish: false,
+      expectedVersion: 2,
+      timeZone: rankingTimeZone,
+    });
+
+    expect(saved.ok).toBe(true);
+    expect(db.lastWrite('challenges')?.data).toHaveProperty('requiredLevelId', null);
+    expect(db.row('challenges', challengeId)?.requiredLevelId).toBeNull();
+  });
+
   it('a edição seguinte com a versão antiga é recusada — o número andou de verdade', async () => {
     const db = ledger({ challenges: challengeRow('published', 2) });
     await saveChallenge(context(db.api), {

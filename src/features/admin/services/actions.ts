@@ -106,7 +106,11 @@ function challengeDraft(data: FormData): ChallengeDraft {
     endsAt: field(data, 'endsAt'),
     points: integerField(data, 'points'),
     imageFileId: field(data, 'imageFileId'),
-    requiredLevelId: field(data, 'requiredLevelId'),
+    // Política vigente: todas as creators participam, sem exigência de nível. O
+    // formulário não oferece o campo e a gravação sai sempre sem nível — o que
+    // também limpa, na próxima edição, nível gravado antes desta regra. A
+    // conferência em `core/join.ts` continua lá para quando o nível voltar a valer.
+    requiredLevelId: '',
     participantLimit: numberField(data, 'participantLimit'),
     campaignId: field(data, 'campaignId'),
     productId: field(data, 'productId'),
@@ -165,8 +169,7 @@ export async function challengeSaveAction(
   });
   if (!image.ok) return { message: image.message };
   draft.imageFileId = image.fileId;
-  // "Salvar rascunho" e "Publicar" são o MESMO formulário com intenções
-  // diferentes: o rascunho não aparece para ninguém até a publicação.
+  // Só a intenção explícita de publicar muda o estado de um desafio existente.
   const publish = field(data, 'intent') === 'publish';
   // O id do desafio é derivado do slug no núcleo: o formulário manda o conteúdo, e
   // o identificador volta na resposta — é ele que diz qual página revalidar.

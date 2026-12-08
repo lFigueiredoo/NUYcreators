@@ -15,6 +15,7 @@ import {
   catalogPlatformLabel,
   catalogStatuses,
   catalogStatusView,
+  isLive,
   type CatalogStatus,
 } from '@/features/workspace/domain/catalog';
 import { mediaHref, mediaIssue } from '@/features/workspace/domain/media';
@@ -363,7 +364,6 @@ export type ChallengeFormValues = {
   endsAt: string;
   points: string;
   imageFileId: string;
-  requiredLevelId: string;
   participantLimit: string;
   campaignId: string;
   productId: string;
@@ -389,7 +389,6 @@ const BLANK_CHALLENGE: ChallengeFormValues = {
   endsAt: '',
   points: '',
   imageFileId: '',
-  requiredLevelId: '',
   participantLimit: '',
   campaignId: '',
   productId: '',
@@ -474,12 +473,15 @@ export function ChallengeForm({
   values: initial,
   choices,
   mediaEnabled,
+  status,
 }: {
   values?: ChallengeFormValues;
   choices: CatalogChoices;
   mediaEnabled: boolean;
+  status?: string;
 }) {
   const editing = Boolean(initial?.challengeId);
+  const canPublish = !editing || status === 'draft';
   const [values, setValues] = useState<ChallengeFormValues>(initial ?? BLANK_CHALLENGE);
   const [advancedOpen, setAdvancedOpen] = useState(
     editing ||
@@ -527,10 +529,6 @@ export function ChallengeForm({
     }));
   }
 
-  const levels = withCurrent(
-    choices.levels.map((level) => ({ value: level.levelId, label: level.name })),
-    values.requiredLevelId,
-  );
   const campaigns = withCurrent(
     choices.campaigns.map((campaign) => ({ value: campaign.campaignId, label: campaign.name })),
     values.campaignId,
@@ -711,17 +709,6 @@ export function ChallengeForm({
                   />
                 )}
               </Field>
-              <Field label="Nível exigido" hint="Quem estiver abaixo não consegue participar.">
-                {(id) => (
-                  <Choice
-                    id={id}
-                    name="requiredLevelId"
-                    value={values.requiredLevelId}
-                    onChange={(value) => set('requiredLevelId', value)}
-                    options={[{ value: '', label: 'Sem exigência de nível' }, ...levels]}
-                  />
-                )}
-              </Field>
               <Field label="Hashtags" hint="Como a creator deve usar na publicação.">
                 {(id) => (
                   <input id={id} className={appStyles.input} name="hashtags" value={values.hashtags} maxLength={2000} onChange={(event) => set('hashtags', event.target.value)} />
@@ -837,28 +824,35 @@ export function ChallengeForm({
       </details>
 
       <div className={styles.actions}>
+        {canPublish ? (
+          <button
+            type="submit"
+            name="intent"
+            value="draft"
+            className={`${appStyles.button} ${appStyles.buttonGhost}`}
+            disabled={pending}
+          >
+            Salvar sem publicar
+          </button>
+        ) : null}
         <button
           type="submit"
           name="intent"
-          value="draft"
-          className={`${appStyles.button} ${appStyles.buttonGhost}`}
-          disabled={pending}
-        >
-          Salvar sem publicar
-        </button>
-        <button
-          type="submit"
-          name="intent"
-          value="publish"
+          value={canPublish ? 'publish' : 'update'}
           className={`${appStyles.button} ${appStyles.buttonPrimary}`}
           disabled={pending}
         >
-          {editing ? 'Salvar e publicar' : 'Publicar desafio'}
+          {canPublish ? 'Publicar desafio' : 'Atualizar desafio'}
         </button>
       </div>
-      <p className={styles.formHint}>
-        “Salvar sem publicar” guarda o desafio para depois. “Publicar desafio” deixa o conteúdo visível para creators dentro do período informado.
-      </p>
+      {canPublish ? (
+        <p className={styles.formHint}>
+          “Salvar sem publicar” guarda o desafio para depois. “Publicar desafio” deixa o conteúdo
+          visível para creators dentro do período informado.
+        </p>
+      ) : isLive(status ?? '') ? (
+        <p className={styles.formHint}>O desafio permanece publicado após a atualização.</p>
+      ) : null}
       <ActionMessage state={state} pending={pending} />
     </form>
   );

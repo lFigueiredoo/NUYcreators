@@ -367,7 +367,9 @@ export async function adminChallenges(
   if (blocked) return blocked;
   const status = (input.status ?? '').trim();
   const queries = [
-    ...(status === '' ? [] : [Query.equal('status', status === 'live' ? LIVE : status)]),
+    ...(status === ''
+      ? [Query.notEqual('status', 'archived')]
+      : [Query.equal('status', status === 'live' ? LIVE : status)]),
     Query.orderDesc('startsAt'),
   ];
   const rows = await page(ctx, 'challenges', queries, input.limit ?? PAGE);

@@ -35,7 +35,7 @@ async function ChallengesBody({ tab }: { tab: ChallengeTab }) {
   const { secret, viewer } = await workspaceSession();
   const now = new Date();
   const [challenges, dailyActivities] = await Promise.all([
-    loadChallenges(secret, viewer.id),
+    loadChallenges(secret, viewer.id, now),
     loadDailyActivities(secret, viewer.id, now),
   ]);
   return (
