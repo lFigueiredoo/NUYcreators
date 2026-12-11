@@ -139,7 +139,21 @@ export async function submitContentAction(
       ...(revisionId && expectedRevision !== null
         ? { revision: { submissionId: revisionId, expectedRevision } }
         : {}),
-    }).catch(() => null);
+    }).catch((error: unknown) => {
+      // Recusa da plataforma já vem como `unavailable` (e vai ao log pelo
+      // contexto); o que sobe até aqui é rede ou defeito nosso. Sem a mensagem,
+      // que pode levar o endpoint.
+      const details = (error ?? {}) as { name?: unknown; code?: unknown; type?: unknown };
+      console.error(
+        '[workspace:daily-submit] envio sem resposta de negócio',
+        JSON.stringify({
+          name: typeof details.name === 'string' ? details.name : 'unknown',
+          code: typeof details.code === 'number' ? details.code : 0,
+          type: typeof details.type === 'string' ? details.type : 'unknown',
+        }),
+      );
+      return null;
+    });
     // A perda da resposta ao commit pode deixar o resultado incerto. Preserve
     // o print nesses casos para não quebrar uma submissão já gravada.
     if (!result)

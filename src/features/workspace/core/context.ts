@@ -36,6 +36,22 @@ export type CoreContext = {
   academyCommentsReady?: boolean;
   /** Set only after the existing challenge-comment ACL migration is verified. */
   challengeCommentsPrivateReady?: boolean;
+  /**
+   * Avisado quando `inTransaction` converte uma recusa da plataforma em
+   * `unavailable`. O core não escreve log: quem hospeda decide onde registrar.
+   */
+  onPlatformRefusal?: (refusal: PlatformRefusal) => void;
+};
+
+/**
+ * Recusa da plataforma que virou `unavailable` — só etapa, código e tipo. A
+ * mensagem fica de fora: pode carregar detalhe de conta ou o endpoint.
+ */
+export type PlatformRefusal = {
+  /** `open`: criar a transação; `run`: leitura/gravação estagiada; `commit`: efetivar. */
+  stage: 'open' | 'run' | 'commit';
+  code: number;
+  type: string;
 };
 
 /** Códigos de recusa com significado de negócio — a UI traduz, o core não escreve copy. */

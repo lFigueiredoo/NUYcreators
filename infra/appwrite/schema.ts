@@ -107,6 +107,9 @@ export const tables: Table[] = [
     [
       ['userId', 'submittedAt'],
       ['status', 'submittedAt'],
+      // Cota diária: as três igualdades da consulta. `status` não cabe junto —
+      // 4 × varchar 255 = 1.020 passa do teto de 768 da plataforma (medido).
+      ['userId', 'dailyActivityId', 'activityDate'],
     ],
   ),
   table(

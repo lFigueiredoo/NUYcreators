@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { tables as manifest } from '../../infra/appwrite/schema';
 import { DAILY_UPLOAD_SOURCE } from '../../src/features/regulation/daily-activities';
 import { digest } from '../../src/features/workspace/core/ids';
-import { type CoreContext } from '../../src/features/workspace/core/context';
+import { type CoreContext, type PlatformRefusal } from '../../src/features/workspace/core/context';
 import { submitDailyContent } from '../../src/features/workspace/core/submit';
 
 type Row = { $id: string } & Record<string, unknown>;
@@ -101,7 +102,79 @@ const input = {
   fileId: 'uploaded_print',
 };
 
+type Writer = { createRow: (params: RowParams) => Promise<Row> };
+
 describe('envio de atividade diária', () => {
+  it('grava em cada tabela o que o manifesto exige — e não manda participantId, que é opcional', async () => {
+    const db = fixture();
+    const writer = db.ctx.tables as unknown as Writer;
+    const create = writer.createRow;
+    const written: RowParams[] = [];
+    writer.createRow = async (params) => {
+      written.push(params);
+      return create(params);
+    };
+    expect(await submitDailyContent(db.ctx, input)).toMatchObject({ ok: true });
+
+    expect(written.map(({ tableId }) => tableId).sort()).toEqual([
+      'challenge_submissions',
+      'outbox_events',
+      'submission_history',
+    ]);
+    for (const { tableId, data } of written) {
+      const columns = manifest.find((table) => table.id === tableId)!.columns;
+      const required = columns.filter((column) => column.required).map((column) => column.key);
+      expect(Object.keys(data), `${tableId}: coluna obrigatória ausente`).toEqual(
+        expect.arrayContaining(required),
+      );
+      expect(
+        Object.keys(data).filter((key) => !columns.some((column) => column.key === key)),
+        `${tableId}: chave fora do manifesto`,
+      ).toEqual([]);
+    }
+    // Envio diário não tem participação. Produção ficou com a coluna obrigatória
+    // (anterior a 30ced48) e recusou todo envio diário até ser alinhada.
+    const submission = written.find(({ tableId }) => tableId === 'challenge_submissions')!;
+    expect(submission.data).not.toHaveProperty('participantId');
+  });
+
+  it('com participantId obrigatória no banco, recusa como indisponível e entrega o motivo ao host', async () => {
+    const db = fixture();
+    const refusals: PlatformRefusal[] = [];
+    db.ctx.onPlatformRefusal = (refusal) => refusals.push(refusal);
+    // Medido em produção (10/12): a gravação estagiada sem a coluna obrigatória
+    // é aceita; a estrutura só é cobrada no commit.
+    const writer = db.ctx.tables as unknown as Writer & {
+      updateTransaction: (params: { transactionId: string; commit?: boolean }) => Promise<unknown>;
+    };
+    const create = writer.createRow;
+    const settle = writer.updateTransaction;
+    const invalid = new Set<string>();
+    writer.createRow = async (params) => {
+      if (params.tableId === 'challenge_submissions' && !('participantId' in params.data))
+        invalid.add(params.transactionId);
+      return create(params);
+    };
+    writer.updateTransaction = async (params) => {
+      if (params.commit && invalid.has(params.transactionId))
+        throw {
+          code: 400,
+          type: 'document_invalid_structure',
+          message: 'Invalid document structure: Missing required attribute "participantId"',
+        };
+      return settle(params);
+    };
+
+    expect(await submitDailyContent(db.ctx, input)).toMatchObject({
+      ok: false,
+      failure: { code: 'unavailable', retryable: true },
+    });
+    expect(invalid.size).toBe(1);
+    expect(refusals).toEqual([{ stage: 'commit', code: 400, type: 'document_invalid_structure' }]);
+    expect(db.submissions.size).toBe(0);
+    expect(db.history.size).toBe(0);
+  });
+
   it('aceita só um entre dois envios distintos que disputam a última vaga do dia', async () => {
     const db = fixture();
     const outcomes = await Promise.all([

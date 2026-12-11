@@ -210,6 +210,10 @@ export async function workspaceContext(): Promise<CoreContext | null> {
     challengeCommentsPrivateReady:
       process.env.APPWRITE_ACADEMY_SCHEMA_READY === 'true' &&
       process.env.APPWRITE_ACADEMY_CHALLENGE_ACL_PRIVATE_READY === 'true',
+    // O core devolve `unavailable` e avisa aqui: o motivo real (ex.: 400
+    // document_invalid_structure) fica no log do servidor, sem dado de conta.
+    onPlatformRefusal: (refusal) =>
+      console.error('[workspace:transacao] recusa da plataforma', JSON.stringify(refusal)),
   };
 }
 
