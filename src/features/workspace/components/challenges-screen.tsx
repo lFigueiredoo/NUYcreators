@@ -610,6 +610,28 @@ export function ChallengeDetailScreen({
             </p>
           </Card>
 
+          {/* O ranking do desafio é o da campanha dele; sem campanha, os pontos
+              aprovados contam no ranking geral do mês. */}
+          <Card>
+            <p className={styles.statLabel}>Ranking</p>
+            <Link
+              href={
+                challenge.campaignId
+                  ? `/app/ranking?campanha=${encodeURIComponent(challenge.campaignId)}`
+                  : '/app/ranking'
+              }
+              className={styles.blockLink}
+            >
+              {challenge.campaignId ? 'Ver ranking do desafio' : 'Ver ranking do mês'}
+              <ArrowRight size={14} aria-hidden="true" />
+            </Link>
+            <p className={styles.statHint}>
+              {challenge.campaignId
+                ? 'Os pontos aprovados aqui contam no ranking do desafio e no ranking geral do mês.'
+                : 'Os pontos aprovados aqui contam no ranking geral do mês.'}
+            </p>
+          </Card>
+
           <Card>
             <p className={styles.statLabel}>Prazo</p>
             <p className={styles.metaValue}>

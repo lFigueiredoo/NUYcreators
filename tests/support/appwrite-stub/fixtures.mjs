@@ -407,7 +407,8 @@ export function buildDataset(now = new Date()) {
         hashtags: '#NUVerao #NUYCriadores',
         mentions: '@nuycreators',
         status: 'published',
-        campaignId: 'campaign-primavera',
+        // Desafio da campanha atual: o ranking do desafio é o desta campanha.
+        campaignId: 'campanha-atual',
         version: 1,
       },
       {
@@ -492,7 +493,7 @@ export function buildDataset(now = new Date()) {
         hashtags: '#NUYInverno',
         mentions: null,
         status: 'published',
-        campaignId: null,
+        campaignId: 'campanha-anterior',
         version: 1,
       },
       {
@@ -965,10 +966,27 @@ export function buildDataset(now = new Date()) {
         earnedPoints: 3900,
         lastEarnedAt: at(-40, 10),
       },
-    ].map((entry) => ({
-      ...entry,
-      campaignId: entry.$id === 'rank-anterior-01' ? 'campanha-anterior' : 'campanha-atual',
-    })),
+    ]
+      // Linhas do ranking geral do mês: sem campanha, como a projeção grava.
+      .map((entry) => ({ ...entry, campaignId: null }))
+      .concat(
+        // Ranking do desafio: a linha da campanha, com a chave `campaign:<id>`.
+        // Soma só os desafios daquela campanha — e não entra no mês por esta tabela.
+        /** @type {Array<[string, string, number, string]>} */ ([
+          ['campanha-atual', 'creator-03', 900, at(-1, 9)],
+          ['campanha-atual', ana, 300, at(-4, 10)],
+          ['campanha-atual', 'creator-07', 120, at(-11, 10)],
+          ['campanha-anterior', 'creator-01', 3900, at(-40, 10)],
+        ]).map(([campaignId, userId, earnedPoints, lastEarnedAt]) => ({
+          $id: `rank-${campaignId}-${userId}`,
+          $permissions: publicRead(),
+          periodKey: `campaign:${campaignId}`,
+          userId,
+          campaignId,
+          earnedPoints,
+          lastEarnedAt,
+        })),
+      ),
 
     public_creator_profiles: [
       {

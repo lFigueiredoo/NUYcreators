@@ -207,6 +207,28 @@ describe('posição após aprovação de conteúdo', () => {
     expect(db.row('point_transactions', creditId)?.rankingDelta).toBe(15);
   });
 
+  it('soma a aprovação de desafio de campanha também no ranking geral do mês', async () => {
+    // Regulamento §4.1 e §5: o ciclo mensal apura TODOS os pontos do mês; o
+    // desafio de campanha é ponto extra, não um placar à parte que some do mês.
+    const db = fixture('active');
+    expect(
+      await moderateSubmission(context(db.api), {
+        submissionId: 'pending-entry',
+        decision: 'approve',
+      }),
+    ).toMatchObject({ ok: true, value: { pointsAwarded: 15 } });
+    expect(db.row('ranking_entries', rowId('rank', '2026-11', creator))).toMatchObject({
+      periodKey: '2026-11',
+      campaignId: null,
+      userId: creator,
+      earnedPoints: 15,
+    });
+    expect(db.row('ranking_entries', entryId(creator))).toMatchObject({
+      periodKey: `campaign:${campaignId}`,
+      earnedPoints: 25,
+    });
+  });
+
   it('não aprova nem pontua conteúdo pendente de uma conta excluída', async () => {
     const db = fixture('removed');
     expect(
@@ -312,6 +334,61 @@ describe('rebuild completo do ranking', () => {
     });
     expect(db.row('ranking_entries', orphanId)).toBeUndefined();
     expect(db.row('ranking_entries', duplicateId)).toBeUndefined();
+  });
+
+  it('o mês soma créditos de campanha e avulsos; a campanha soma só os dela', async () => {
+    const userId = 'creator-mes';
+    const campaignId = 'campaign-natal';
+    const monthId = rowId('rank', '2026-12', userId);
+    const campaignEntry = rowId('rank', campaignId, userId);
+    const db = memoryTables({
+      point_transactions: [
+        { $id: 'diaria', userId, rankingDelta: 11, createdAt: '2026-12-11T14:54:44.589Z' },
+        {
+          $id: 'natal',
+          userId,
+          campaignId,
+          rankingDelta: 70,
+          createdAt: '2026-12-11T15:08:49.994Z',
+        },
+      ],
+      // Estado gravado pela regra antiga: o mês sem os pontos da campanha.
+      ranking_entries: [
+        {
+          $id: monthId,
+          periodKey: '2026-12',
+          userId,
+          campaignId: null,
+          earnedPoints: 11,
+          lastEarnedAt: '2026-12-11T14:54:44.589Z',
+        },
+        {
+          $id: campaignEntry,
+          periodKey: `campaign:${campaignId}`,
+          userId,
+          campaignId,
+          earnedPoints: 70,
+          lastEarnedAt: '2026-12-11T15:08:49.994Z',
+        },
+      ],
+    });
+
+    expect((await rebuildRanking(context(db.api))).ok).toBe(true);
+    expect(db.row('ranking_entries', monthId)).toMatchObject({
+      periodKey: '2026-12',
+      earnedPoints: 81,
+      lastEarnedAt: '2026-12-11T15:08:49.994Z',
+    });
+    expect(db.row('ranking_entries', campaignEntry)).toMatchObject({
+      periodKey: `campaign:${campaignId}`,
+      earnedPoints: 70,
+    });
+
+    expect(await rebuildRanking(context(db.api), { period: '2026-12' })).toMatchObject({
+      ok: true,
+      value: { periods: [{ periodKey: '2026-12', entries: 1, earnedPoints: 81 }] },
+    });
+    expect(db.row('ranking_entries', campaignEntry)?.earnedPoints).toBe(70);
   });
 
   it('reconcilia um período explícito vazio removendo toda pontuação fantasma', async () => {
@@ -451,9 +528,10 @@ describe('rebuild completo do ranking', () => {
       periodKey: 'campaign:campaign-b',
       earnedPoints: 10,
     });
+    // O mês soma os três créditos: o avulso e os das duas campanhas.
     expect(db.row('ranking_entries', rowId('rank', period, userId))).toMatchObject({
       periodKey: period,
-      earnedPoints: 10,
+      earnedPoints: 30,
     });
     expect(db.row('point_accounts', userId)?.availableBalance).toBe(60);
   });
@@ -493,15 +571,16 @@ describe('rebuild completo do ranking', () => {
     });
 
     const ctx = context(db.api);
+    // Outubro = 5 avulsos + 10 da campanha naquele mês; o crédito de novembro fica fora.
     expect(await rebuildRanking(ctx, { period })).toMatchObject({
       ok: true,
-      value: { periods: [{ periodKey: period, entries: 1, earnedPoints: 5 }] },
+      value: { periods: [{ periodKey: period, entries: 1, earnedPoints: 15 }] },
     });
     expect(db.row('ranking_entries', campaignEntry)).toMatchObject({
       periodKey: `campaign:${campaignId}`,
       earnedPoints: 30,
     });
-    expect(db.row('ranking_entries', rowId('rank', period, userId))?.earnedPoints).toBe(5);
+    expect(db.row('ranking_entries', rowId('rank', period, userId))?.earnedPoints).toBe(15);
     expect((await rebuildRanking(ctx)).ok).toBe(true);
     expect((await rebuildRanking(ctx)).ok).toBe(true);
     expect(db.row('ranking_entries', campaignEntry)?.earnedPoints).toBe(30);

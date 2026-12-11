@@ -24,8 +24,9 @@ import { rankingTimeZone } from '../domain/ranking';
  * fevereiro em UTC. Débito de resgate entra com `rankingDelta` zero e por isso
  * não aparece aqui — gastar pontos não muda conquista (docs/database.md).
  *
- * Um mês explícito reconcilia o ranking mensal. Campanhas reúnem o histórico
- * inteiro de seus desafios e são reconciliadas na reconstrução completa.
+ * Um mês explícito reconcilia o ranking mensal, que soma TODOS os créditos
+ * elegíveis do mês — com ou sem campanha. Campanhas reúnem o histórico inteiro
+ * de seus desafios e são reconciliadas na reconstrução completa.
  */
 export type RebuildResult = {
   periods: { periodKey: string; entries: number; earnedPoints: number }[];
@@ -156,9 +157,9 @@ export async function rebuildRanking(
           : row.referenceType === 'challenge_submission' && typeof row.referenceId === 'string'
             ? (submissionCampaigns.get(row.referenceId) ?? null)
             : null;
-      if (input.period && campaignId) continue;
       if (
         campaignId &&
+        !input.period &&
         (!row.campaignId || typeof row.campaignId !== 'string') &&
         typeof row.$id === 'string'
       ) {
@@ -170,17 +171,23 @@ export async function rebuildRanking(
           transactionId,
         });
       }
-      const scope = campaignId ? `campaign:${campaignId}` : `period:${key}`;
-      const perUser = totals.get(scope) ?? new Map();
-      const current = perUser.get(userId) ?? { points: 0, last: '' };
+      // Mesma regra da projeção ao vivo (`creditPoints`): todo crédito elegível
+      // soma no mês; o de campanha soma também na campanha, que só a
+      // reconstrução completa reconcilia.
+      const scopes = [`period:${key}`];
+      if (campaignId && !input.period) scopes.push(`campaign:${campaignId}`);
       const stamp = createdAt.toISOString();
-      // A projeção ao vivo atualiza `lastEarnedAt` a cada crédito. O rebuild precisa
-      // produzir o MESMO estado a partir do ledger, portanto conserva o mais recente.
-      perUser.set(userId, {
-        points: current.points + delta,
-        last: current.last && current.last > stamp ? current.last : stamp,
-      });
-      totals.set(scope, perUser);
+      for (const scope of scopes) {
+        const perUser = totals.get(scope) ?? new Map();
+        const current = perUser.get(userId) ?? { points: 0, last: '' };
+        // A projeção ao vivo atualiza `lastEarnedAt` a cada crédito. O rebuild precisa
+        // produzir o MESMO estado a partir do ledger, portanto conserva o mais recente.
+        perUser.set(userId, {
+          points: current.points + delta,
+          last: current.last && current.last > stamp ? current.last : stamp,
+        });
+        totals.set(scope, perUser);
+      }
     }
 
     const projected = await allRows(ctx, 'ranking_entries', transactionId);

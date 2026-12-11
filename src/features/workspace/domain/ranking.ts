@@ -79,3 +79,9 @@ export function rankEntries(entries: RankingEntry[]): RankedEntry[] {
 export function positionOf(entries: RankedEntry[], userId: string) {
   return entries.find((entry) => entry.userId === userId) ?? null;
 }
+
+/** Complemento de frase do recorte exibido: “neste mês”, “neste desafio” ou “nestes desafios”. */
+export function rankingScopePhrase(view: { scope: 'month' | 'campaign'; challenges: string[] }) {
+  if (view.scope === 'month') return 'neste mês';
+  return view.challenges.length > 1 ? 'nestes desafios' : 'neste desafio';
+}

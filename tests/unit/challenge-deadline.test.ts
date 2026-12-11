@@ -44,6 +44,7 @@ function challenge(participating = false): ChallengeView {
     participantCount: participating ? 1 : 0,
     hashtags: null,
     mentions: null,
+    campaignId: null,
     participation: participating
       ? {
           id: 'participation-1',
@@ -92,6 +93,17 @@ describe('prazo dos desafios', () => {
     expect(deadlineLabel(end, exact)).toBe('Último dia');
     expect(renderDetail(challenge(), exact)).toContain('JOIN_ACTION');
     expect(renderDetail(challenge(true), exact)).toContain('SUBMIT_ACTION');
+  });
+
+  it('leva do desafio ao ranking dele — ou ao do mês, quando não há campanha', () => {
+    const exact = new Date(end);
+    const withCampaign = renderDetail({ ...challenge(), campaignId: 'natal' }, exact);
+    expect(withCampaign).toContain('href="/app/ranking?campanha=natal"');
+    expect(withCampaign).toContain('Ver ranking do desafio');
+
+    const monthly = renderDetail(challenge(), exact);
+    expect(monthly).toContain('href="/app/ranking"');
+    expect(monthly).toContain('Ver ranking do mês');
   });
 
   it('troca as ações por uma explicação depois do prazo', () => {
@@ -235,8 +247,10 @@ describe('prazo dos desafios', () => {
         },
         challenges: loaded([item]),
         ranking: {
+          scope: 'month',
           campaignId: null,
           campaignName: null,
+          challenges: [],
           periodKey: '',
           periodLabel: '',
           campaigns: [],

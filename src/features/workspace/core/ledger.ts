@@ -176,7 +176,13 @@ export async function creditPoints(
     });
   }
 
-  if (ranking.delta > 0) await projectRanking(ctx, tx, input.userId, ranking);
+  if (ranking.delta > 0) {
+    // O ciclo mensal apura TODOS os pontos elegíveis do mês (Regulamento §4.1 e
+    // §5): desafio de campanha é ponto extra, não um placar que some do mês. A
+    // campanha mantém, além disso, a classificação própria dos desafios dela.
+    await projectRanking(ctx, tx, input.userId, { ...ranking, campaignId: null });
+    if (ranking.campaignId) await projectRanking(ctx, tx, input.userId, ranking);
+  }
   return true;
 }
 

@@ -154,15 +154,24 @@ test('saldo disponível e pontos de jornada são números diferentes', async ({ 
   await expect(page.getByRole('button', { name: 'Resgatar' })).toHaveCount(0);
 });
 
-test('ranking isola campanhas, ordena por pontos e preserva a privacidade', async ({ page }) => {
+test('ranking abre no geral do mês, mostra o do desafio e preserva a privacidade', async ({
+  page,
+}) => {
   await signIn(page, USERS.ana.email, USERS.ana.password);
   await openApp(page, '/app/ranking');
   const main = page.locator('main');
+  // Abre no ranking geral do mês — o que soma atividades diárias e desafios.
+  await expect(page.locator('h1')).toContainText('Ranking geral do mês');
   await expect(main).toContainText('Sua posição');
   await expect(main).toContainText('11º');
-  await expect(main).toContainText('300 pontos ganhos');
-  await expect(page.locator('h1')).toContainText('Ranking');
-  await expect(main.getByRole('link', { name: 'Campanha: Rotina NUY' })).toBeVisible();
+  await expect(main).toContainText('300 pontos ganhos neste mês');
+  // O ciclo anterior não soma no atual.
+  await expect(main).not.toContainText('3.900');
+  await expect(main.getByRole('link', { name: 'Geral do mês' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(main.getByRole('link', { name: 'Desafio: Reels de verão NUY' })).toBeVisible();
   const prizes = main.getByRole('region', { name: 'Premiação mensal do Top 5' });
   await expect(prizes).toBeVisible();
   await expect(prizes).toContainText('3 Kits Premium NUY');
@@ -178,8 +187,9 @@ test('ranking isola campanhas, ordena por pontos e preserva a privacidade', asyn
   expect(text).not.toContain('@');
   expect(text).not.toContain('São Paulo');
   expect(text).not.toContain('nuy.test');
+  // A aprovação grava a projeção; a leitura seguinte já mostra, sem passo manual.
   const entry = stack.stub.dataset.tables.ranking_entries.find(
-    (row) => row.userId === 'viewer-ana' && row.campaignId === 'campanha-atual',
+    (row) => row.userId === 'viewer-ana' && row.campaignId === null,
   );
   if (!entry) throw new Error('pontuação da fixture ausente');
   const originalPoints = entry.earnedPoints;
@@ -197,9 +207,25 @@ test('ranking isola campanhas, ordena por pontos e preserva a privacidade', asyn
   } finally {
     entry.earnedPoints = originalPoints;
   }
-  await main.getByRole('link', { name: 'Campanha: Rotina anterior' }).click();
+  // Ranking do desafio: só os pontos dos desafios da campanha dele.
+  await main.getByRole('link', { name: 'Desafio: Reels de verão NUY' }).click();
+  await expect(page.locator('h1')).toContainText('Ranking do desafio');
+  await expect(main).toContainText('300 pontos ganhos neste desafio');
+  await expect(main).toContainText('900 pontos ganhos');
+  await expect(main).not.toContainText('4.820');
+  await main.getByRole('link', { name: 'Desafio: Look de inverno' }).click();
   await expect(main).not.toContainText('300 pontos ganhos');
   await expect(main).toContainText('3.900 pontos ganhos');
+});
+
+test('o desafio leva ao ranking dele', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  await openApp(page, '/app/desafios/reels-de-verao-nuy');
+  const link = page.locator('main').getByRole('link', { name: 'Ver ranking do desafio' });
+  await expect(link).toHaveAttribute('href', '/app/ranking?campanha=campanha-atual');
+  await link.click();
+  await expect(page.locator('h1')).toContainText('Ranking do desafio');
+  await expect(page.locator('main')).toContainText('Pontos ganhos em Reels de verão NUY.');
 });
 
 test('isolamento: cada sessão vê só os próprios dados', async ({ page }) => {

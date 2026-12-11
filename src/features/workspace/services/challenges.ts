@@ -84,6 +84,8 @@ export type Challenge = {
   participantCount: number;
   hashtags: string | null;
   mentions: string | null;
+  /** Campanha cujo ranking reúne os pontos deste desafio; `null` = só o ranking do mês. */
+  campaignId: string | null;
 };
 
 export type Participation = { id: string; challengeId: string; status: string; joinedAt: string };
@@ -132,6 +134,7 @@ function mapChallenge(document: Document): Challenge {
     participantCount: integer(document.participantCount),
     hashtags: optionalText(document.hashtags),
     mentions: optionalText(document.mentions),
+    campaignId: optionalText(document.campaignId),
   };
 }
 

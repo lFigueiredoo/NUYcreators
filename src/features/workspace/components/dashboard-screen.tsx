@@ -5,6 +5,7 @@ import { ArrowRight, Coins, Gift, PenLine, Sparkles, Trophy } from 'lucide-react
 import { challengeEnded } from '../domain/catalog';
 import { longDate, notStarted, plural, shortDate } from '../domain/format';
 import { formatPoints, transactionSign } from '../domain/points';
+import { rankingScopePhrase } from '../domain/ranking';
 import type { JourneyView } from '../services/journey';
 import { participationEnabled, type ChallengeView } from '../services/challenges';
 import type { Loaded } from '../services/read';
@@ -264,7 +265,7 @@ function SummaryStats({ journey, ranking }: { journey: JourneyView; ranking: Ran
           <>
             <p className={styles.statValue}>{ranking.own.position}º</p>
             <p className={styles.statHint}>
-              {formatPoints(ranking.own.earnedPoints)} pontos em {ranking.campaignName ?? 'nenhuma campanha'}.
+              {formatPoints(ranking.own.earnedPoints)} pontos {rankingScopePhrase(ranking)}.
             </p>
           </>
         ) : (
@@ -273,9 +274,7 @@ function SummaryStats({ journey, ranking }: { journey: JourneyView; ranking: Ran
             <p className={styles.statHint}>
               {ranking.entries.state === 'unavailable'
                 ? 'Ranking indisponível agora.'
-                : ranking.campaignName
-                  ? `Sem pontos em ${ranking.campaignName}.`
-                  : 'Nenhuma campanha publicada agora.'}
+                : `Sem pontos ${rankingScopePhrase(ranking)}.`}
             </p>
           </>
         )}
@@ -641,12 +640,10 @@ export function DashboardData({
                 </div>
                 <p className={styles.statHint}>
                   {ranking.own?.position
-                    ? `${formatPoints(ranking.own.earnedPoints)} pontos ganhos em ${ranking.campaignName ?? 'nenhuma campanha'}.`
+                    ? `${formatPoints(ranking.own.earnedPoints)} pontos ganhos ${rankingScopePhrase(ranking)}.`
                     : ranking.entries.state === 'unavailable'
                       ? 'Ranking indisponível agora.'
-                      : ranking.campaignName
-                        ? `Sem pontos em ${ranking.campaignName}.`
-                        : 'Nenhuma campanha publicada agora.'}
+                      : `Sem pontos ${rankingScopePhrase(ranking)}.`}
                 </p>
               </div>
               {leaders.length > 0 ? (
@@ -670,8 +667,8 @@ export function DashboardData({
             </Card>
             {leaders.length > 0 ? (
               <p className={styles.footNote}>
-                Quem lidera {ranking.campaignName ?? 'a campanha'}. O nome exibido é o público — só ele
-                aparece aqui, nunca e-mail, telefone ou cidade.
+                Quem lidera o ranking {ranking.scope === 'month' ? 'do mês' : 'do desafio'}. O nome
+                exibido é o público — só ele aparece aqui, nunca e-mail, telefone ou cidade.
               </p>
             ) : null}
           </Block>
