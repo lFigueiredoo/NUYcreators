@@ -218,6 +218,46 @@ test('ranking abre no geral do mês, mostra o do desafio e preserva a privacidad
   await expect(main).toContainText('3.900 pontos ganhos');
 });
 
+test('o ranking se atualiza sozinho com a página aberta', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  // Relógio falso ANTES de abrir a tela: o temporizador nasce junto com ela.
+  await page.clock.install();
+  await openApp(page, '/app/ranking');
+  const main = page.locator('main');
+  await expect(main).toContainText('300 pontos ganhos neste mês');
+
+  const entry = stack.stub.dataset.tables.ranking_entries.find(
+    (row) => row.userId === 'viewer-ana' && row.campaignId === null,
+  );
+  if (!entry) throw new Error('pontuação da fixture ausente');
+  const originalPoints = entry.earnedPoints;
+  // Marca no DOM: se a página fosse recarregada, ela sumiria.
+  await page.evaluate(() => {
+    (window as unknown as { __semRecarga: boolean }).__semRecarga = true;
+  });
+  try {
+    // Uma aprovação em outro lugar muda o ranking; a tela aberta ainda não sabe.
+    entry.earnedPoints = 50_000;
+    await page.clock.fastForward(5_000);
+    await expect(main).toContainText('300 pontos ganhos neste mês');
+
+    // Passado um minuto com a aba visível, ela pergunta de novo sozinha.
+    await page.clock.fastForward(60_000);
+    await expect(main).toContainText('50.000 pontos ganhos neste mês');
+    expect(
+      await page.evaluate(() => (window as unknown as { __semRecarga?: boolean }).__semRecarga),
+    ).toBe(true);
+
+    // Ao voltar para a aba (depois de um tempo longe), confere na hora, sem esperar o minuto.
+    entry.earnedPoints = 61_000;
+    await page.clock.fastForward(20_000);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(main).toContainText('61.000 pontos ganhos neste mês');
+  } finally {
+    entry.earnedPoints = originalPoints;
+  }
+});
+
 test('o desafio leva ao ranking dele', async ({ page }) => {
   await signIn(page, USERS.ana.email, USERS.ana.password);
   await openApp(page, '/app/desafios/reels-de-verao-nuy');
