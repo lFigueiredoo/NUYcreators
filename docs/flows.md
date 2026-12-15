@@ -41,9 +41,9 @@ Upload órfão é limpo por job após retenção segura. Mídia não é pública
 5. Atualizar snapshot de saldo/pontos elegíveis e calcular nível com configuração backend.
 6. Gravar histórico, audit log e outbox na mesma transação.
 7. Commit único; em conflito, revalidar antes de retry limitado. Nenhum crédito parcial.
-8. Consumidor outbox atualiza projeção de ranking e cria notificações por eventKey único; falhas são reprocessáveis.
+8. Consumidor outbox cria notificações por eventKey único; falhas são reprocessáveis. A projeção de ranking não passa por ele: é gravada no passo 5, na mesma transação do crédito.
 
-Ranking público pode ter atraso de projeção documentado; a transação garante crédito e evento durável. Saldo e nível usados em elegibilidade vêm da fonte transacional, nunca do ranking eventual.
+O ranking é consistente com o crédito no mesmo commit; o outbox só entrega o que já é verdade (notificação). Saldo e nível usados em elegibilidade vêm da fonte transacional, nunca do ranking.
 
 Rejeição e solicitação de revisão gravam histórico, motivo, auditoria e evento sem gerar pontos. Publicação no feed depende de consentimento e mídia aprovada, não é consequência incondicional de qualquer aprovação.
 
@@ -56,6 +56,10 @@ Reconciliação recalcula saldo/progresso do ledger e detecta divergências. Rep
 ## Ranking
 
 Consultar ranking_entries por período geral ou mensal. Somar apenas créditos elegíveis e reversões atribuídas ao período correto. Débito de recompensa não reduz pontos conquistados; estorno de resgate não aumenta ranking.
+
+A tela `/app/ranking` abre no **ranking geral do mês** (todos os créditos aprovados no ciclo, de atividades diárias e de desafios). `?campanha=<id>` mostra o **ranking do desafio**: só os pontos dos desafios daquela campanha. Só são oferecidas campanhas com ao menos um desafio visível à creator — uma duplicata sem desafio não vira opção, e campanha de nome repetido não esconde a que pontua. Cada desafio leva ao próprio ranking pelo cartão "Ranking" da sua página. O contrato de dados está em `docs/database.md` (Pontos, níveis e ranking).
+
+A projeção é atualizada na própria transação do crédito, não por tarefa agendada: aprovar um envio já move o ranking, e a creator vê o novo número ao abrir ou recarregar a tela.
 
 Timezone e desempate são definidos pelo backend. Jobs podem reconstruir projeções do ledger e finalizar períodos. Sem participantes elegíveis, apresentar ranking vazio.
 
