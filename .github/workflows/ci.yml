@@ -13,21 +13,59 @@ jobs:
             package-lock.json
             functions/*/package-lock.json
       - run: npm ci
-      - run: npm audit
-      - name: Install and audit Appwrite Functions
+      - name: Install Appwrite Functions
         shell: bash
         run: |
           set -euo pipefail
           for directory in functions/*; do
             test -f "$directory/package-lock.json" || continue
             npm ci --prefix "$directory" --ignore-scripts
-            npm audit --prefix "$directory" --omit=dev
           done
       - run: npm run functions:bundle
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run test
       - run: npm run build
-      - run: npx playwright install --with-deps chromium
+      - name: Install the Playwright browser
+        shell: bash
+        timeout-minutes: 20
+        run: |
+          # The browser and its system libraries come from apt mirrors and a CDN.
+          # A DNS failure on the runner took the main branch down once, so try
+          # again before giving up.
+          for attempt in 1 2 3; do
+            if npx playwright install --with-deps chromium; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "::warning::playwright install failed (attempt $attempt of 3); retrying in 30 seconds"
+              sleep 30
+            fi
+          done
+          echo "::error::playwright install failed after 3 attempts"
+          exit 1
       - run: npm run test:e2e
       - run: npm run test:e2e:app
+  audit:
+    # Kept apart from `check` so that an advisory published overnight cannot
+    # hide the typecheck, lint, test, build and e2e results, and a failing test
+    # cannot hide the audit. `npm audit` reads the lockfiles: nothing is installed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm audit
+      - name: Audit Appwrite Functions
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          status=0
+          for directory in functions/*; do
+            test -f "$directory/package-lock.json" || continue
+            echo "::group::npm audit $directory"
+            npm audit --prefix "$directory" --omit=dev || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
