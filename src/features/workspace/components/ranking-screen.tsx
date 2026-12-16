@@ -12,6 +12,12 @@ import styles from '../styles/app.module.css';
 
 const listFormat = new Intl.ListFormat('pt-BR', { style: 'long', type: 'conjunction' });
 
+/** Só a equipe chega a um desafio encerrado; para a creator ele nem é oferecido. */
+const finishedNote = (several: boolean) =>
+  `${several ? 'Estes desafios já terminaram' : 'Este desafio já terminou'}: as creators não veem mais este ranking.`;
+const PRIVACY_NOTE =
+  'O ranking mostra apenas o nome público de cada creator. Nenhum dado de contato é exibido';
+
 function RankingEmpty({ ranking }: { ranking: RankingView }) {
   const month = ranking.scope === 'month';
   return (
@@ -28,13 +34,15 @@ function RankingEmpty({ ranking }: { ranking: RankingView }) {
           : 'Assim que os envios deste desafio forem aprovados, a classificação aparece aqui.'
       }
       action={
-        <Link
-          href="/app/desafios?aba=available"
-          className={`${styles.button} ${styles.buttonPrimary}`}
-        >
-          Explorar desafios
-          <ArrowRight size={16} aria-hidden="true" />
-        </Link>
+        ranking.audience === 'staff' ? undefined : (
+          <Link
+            href="/app/desafios?aba=available"
+            className={`${styles.button} ${styles.buttonPrimary}`}
+          >
+            Explorar desafios
+            <ArrowRight size={16} aria-hidden="true" />
+          </Link>
+        )
       }
     />
   );
@@ -72,9 +80,10 @@ function MonthlyPrizes() {
 
 /** O creator procura o ranking pelo desafio de que participou, não pela campanha. */
 function campaignOptionLabel(campaign: RankingCampaign) {
-  if (campaign.challenges.length === 0) return `Campanha: ${campaign.name}`;
+  const suffix = campaign.ended ? ' (encerrado)' : '';
+  if (campaign.challenges.length === 0) return `Campanha: ${campaign.name}${suffix}`;
   const label = campaign.challenges.length > 1 ? 'Desafios' : 'Desafio';
-  return `${label}: ${campaign.challenges.join(' + ')}`;
+  return `${label}: ${campaign.challenges.join(' + ')}${suffix}`;
 }
 
 function rankingIntro(ranking: RankingView) {
@@ -85,7 +94,11 @@ function rankingIntro(ranking: RankingView) {
     ranking.challenges.length > 1
       ? `Pontos ganhos em ${challenges}, da campanha ${ranking.campaignName}.`
       : `Pontos ganhos em ${challenges}.`;
-  return `${scope} Eles também contam no ranking geral do mês.`;
+  const finished =
+    ranking.audience === 'staff' &&
+    ranking.campaigns.some((item) => item.id === ranking.campaignId && item.ended);
+  const note = finished ? ` ${finishedNote(ranking.challenges.length > 1)}` : '';
+  return `${scope} Eles também contam no ranking geral do mês.${note}`;
 }
 
 /**
@@ -104,11 +117,15 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
   const scored = entries.filter((entry) => entry.earnedPoints > 0).length;
   const month = ranking.scope === 'month';
   const phrase = rankingScopePhrase(ranking);
+  // A equipe lê a mesma classificação pelo painel: outra base de links, sem o que
+  // é da participante (posição própria, premiação, convite para participar).
+  const staff = ranking.audience === 'staff';
+  const base = staff ? '/admin/ranking' : '/app/ranking';
 
   return (
     <>
       <ScreenHeader
-        kicker="Ranking"
+        kicker={staff ? 'Administração' : 'Ranking'}
         title={
           month
             ? 'Ranking geral do mês'
@@ -124,7 +141,7 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
         <nav aria-label="Escolha do ranking" className={`${styles.rankingScopes} ${styles.enter}`}>
           <p className={styles.footNote}>Veja o ranking geral do mês ou o de cada desafio.</p>
           <Link
-            href="/app/ranking"
+            href={base}
             aria-current={month ? 'page' : undefined}
             className={`${styles.button} ${month ? styles.buttonPrimary : styles.buttonGhost}`}
           >
@@ -133,7 +150,7 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
           {ranking.campaigns.map((campaign) => (
             <Link
               key={campaign.id}
-              href={`/app/ranking?campanha=${encodeURIComponent(campaign.id)}`}
+              href={`${base}?campanha=${encodeURIComponent(campaign.id)}`}
               aria-current={campaign.id === ranking.campaignId ? 'page' : undefined}
               className={`${styles.button} ${
                 campaign.id === ranking.campaignId ? styles.buttonPrimary : styles.buttonGhost
@@ -147,7 +164,7 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
 
       {unavailable ? (
         <UnavailableState what="o ranking" />
-      ) : (
+      ) : staff ? null : (
         <Card tone="navy" className={`${styles.enter} ${styles.i1}`}>
           <p className={styles.statLabel}>Sua posição</p>
           <p className={styles.statValueInline}>
@@ -235,12 +252,13 @@ export function RankingScreen({ ranking }: { ranking: RankingView }) {
 
       {entries.length > 0 ? (
         <p className={styles.footNote}>
-          O ranking mostra apenas o nome público de cada creator. Nenhum dado de contato é exibido —
-          o seu e-mail, telefone e endereço ficam só no seu perfil.
+          {staff
+            ? `${PRIVACY_NOTE}.`
+            : `${PRIVACY_NOTE} — o seu e-mail, telefone e endereço ficam só no seu perfil.`}
         </p>
       ) : null}
 
-      <MonthlyPrizes />
+      {staff ? null : <MonthlyPrizes />}
     </>
   );
 }

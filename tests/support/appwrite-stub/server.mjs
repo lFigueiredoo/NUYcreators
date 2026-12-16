@@ -51,6 +51,8 @@ const SUPPORTED = new Set([
   'offset',
   'cursorAfter',
   'search',
+  // O Appwrite só reduz os campos devolvidos; o stub devolve a linha inteira.
+  'select',
 ]);
 
 function value(doc, attribute) {

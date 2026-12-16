@@ -83,6 +83,7 @@ describe('rotas /admin', () => {
       'Creators',
       'Recompensas',
       'Campanhas',
+      'Ranking',
       'Relatórios',
     ]);
     expect(adminNavEntries.map((entry) => entry.href)).toEqual([
@@ -97,6 +98,7 @@ describe('rotas /admin', () => {
       '/admin/creators',
       '/admin/recompensas',
       '/admin/campanhas',
+      '/admin/ranking',
       '/admin/relatorios',
     ]);
   });

@@ -499,6 +499,9 @@ export function ChallengeDetailScreen({
     );
 
   const ended = challengeEnded(challenge, now);
+  // Só o desafio em andamento tem ranking próprio para a creator; depois do fim, os
+  // pontos dele seguem contando no ranking geral do mês.
+  const rankingCampaignId = ended ? null : challenge.campaignId;
   const deadline = ended ? ENDED_VIEW.label : deadlineLabel(challenge.endsAt, now);
   const coming = !ended && notStarted(challenge.startsAt, now);
   const { bucket } = challenge;
@@ -610,25 +613,28 @@ export function ChallengeDetailScreen({
             </p>
           </Card>
 
-          {/* O ranking do desafio é o da campanha dele; sem campanha, os pontos
-              aprovados contam no ranking geral do mês. */}
+          {/* O ranking do desafio é o da campanha dele, enquanto o desafio está em
+              andamento; encerrado ou sem campanha, os pontos contam no ranking
+              geral do mês. */}
           <Card>
             <p className={styles.statLabel}>Ranking</p>
             <Link
               href={
-                challenge.campaignId
-                  ? `/app/ranking?campanha=${encodeURIComponent(challenge.campaignId)}`
+                rankingCampaignId
+                  ? `/app/ranking?campanha=${encodeURIComponent(rankingCampaignId)}`
                   : '/app/ranking'
               }
               className={styles.blockLink}
             >
-              {challenge.campaignId ? 'Ver ranking do desafio' : 'Ver ranking do mês'}
+              {rankingCampaignId ? 'Ver ranking do desafio' : 'Ver ranking do mês'}
               <ArrowRight size={14} aria-hidden="true" />
             </Link>
             <p className={styles.statHint}>
-              {challenge.campaignId
+              {rankingCampaignId
                 ? 'Os pontos aprovados aqui contam no ranking do desafio e no ranking geral do mês.'
-                : 'Os pontos aprovados aqui contam no ranking geral do mês.'}
+                : challenge.campaignId
+                  ? 'Este desafio terminou. Os pontos dele contam no ranking geral do mês.'
+                  : 'Os pontos aprovados aqui contam no ranking geral do mês.'}
             </p>
           </Card>
 

@@ -106,6 +106,25 @@ describe('prazo dos desafios', () => {
     expect(monthly).toContain('Ver ranking do mês');
   });
 
+  it('depois do prazo, o cartão de ranking leva ao do mês e explica', () => {
+    const after = new Date('2026-11-04T12:00:00.001Z');
+    const html = renderDetail({ ...challenge(), campaignId: 'natal' }, after);
+
+    expect(html).toContain('href="/app/ranking"');
+    expect(html).toContain('Ver ranking do mês');
+    expect(html).toContain('Este desafio terminou. Os pontos dele contam no ranking geral do mês.');
+    expect(html).not.toContain('campanha=natal');
+    expect(html).not.toContain('Ver ranking do desafio');
+  });
+
+  it('desafio fechado, mesmo antes do prazo, também leva ao ranking do mês', () => {
+    const closed = { ...challenge(), campaignId: 'natal', status: 'closed' };
+    const html = renderDetail(closed, new Date('2026-11-03T12:00:00.000Z'));
+
+    expect(html).toContain('Ver ranking do mês');
+    expect(html).not.toContain('campanha=natal');
+  });
+
   it('troca as ações por uma explicação depois do prazo', () => {
     const after = new Date('2026-11-04T12:00:00.001Z');
     const available = renderDetail(challenge(), after);
@@ -247,6 +266,7 @@ describe('prazo dos desafios', () => {
         },
         challenges: loaded([item]),
         ranking: {
+          audience: 'creator',
           scope: 'month',
           campaignId: null,
           campaignName: null,

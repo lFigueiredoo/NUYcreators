@@ -5,6 +5,7 @@ import { RankingScreen } from '../../src/features/workspace/components/ranking-s
 import type { RankingView } from '../../src/features/workspace/services/ranking';
 
 const month: RankingView = {
+  audience: 'creator',
   scope: 'month',
   campaignId: null,
   campaignName: null,
@@ -22,6 +23,7 @@ const natal = {
   startsAt: '2026-12-03T21:00:00.000Z',
   endsAt: '2026-12-10T20:00:00.000Z',
   challenges: ['Casa Pronta pro Natal com NUY ✨'],
+  ended: false,
 };
 
 it('abre no ranking geral do mês e oferece o ranking de cada desafio', () => {
@@ -92,4 +94,95 @@ it('mostra a proposta mensal completa no ranking mesmo antes da primeira pontua�
     expect(index).toBeGreaterThan(lastIndex);
     lastIndex = index;
   }
+});
+
+const encerrado = {
+  id: 'inverno',
+  name: 'Look de inverno',
+  startsAt: '2026-11-01T00:00:00.000Z',
+  endsAt: '2026-11-30T20:00:00.000Z',
+  challenges: ['Look de inverno'],
+  ended: true,
+};
+const equipe: RankingView = { ...month, audience: 'staff', campaigns: [natal, encerrado] };
+const comLinhas = (ranking: RankingView): RankingView => ({
+  ...ranking,
+  entries: {
+    state: 'ok',
+    items: [{ position: 1, earnedPoints: 81, displayName: 'Creator NUY', isViewer: false }],
+  },
+});
+
+it('equipe: aponta para /admin/ranking, marca o encerrado e esconde o que é da creator', () => {
+  const html = renderToStaticMarkup(createElement(RankingScreen, { ranking: comLinhas(equipe) }));
+
+  expect(html).toContain('Administração');
+  expect(html).toContain('href="/admin/ranking"');
+  expect(html).toContain('href="/admin/ranking?campanha=natal"');
+  expect(html).toContain('href="/admin/ranking?campanha=inverno"');
+  expect(html).toContain('Desafio: Look de inverno (encerrado)');
+  expect(html).toContain('Desafio: Casa Pronta pro Natal com NUY ✨<');
+  for (const hidden of ['Sua posição', 'Premiação mensal do Top 5', 'href="/app/', 'no seu perfil'])
+    expect(html).not.toContain(hidden);
+});
+
+it('equipe: sem pontuação ainda, não oferece "Explorar desafios"', () => {
+  const html = renderToStaticMarkup(createElement(RankingScreen, { ranking: equipe }));
+
+  expect(html).toContain('O ranking deste ciclo ainda está começando.');
+  expect(html).not.toContain('Explorar desafios');
+});
+
+it('equipe: avisa que o desafio escolhido já terminou', () => {
+  const ranking: RankingView = {
+    ...equipe,
+    scope: 'campaign',
+    campaignId: encerrado.id,
+    campaignName: encerrado.name,
+    challenges: encerrado.challenges,
+  };
+  const html = renderToStaticMarkup(createElement(RankingScreen, { ranking }));
+
+  expect(html).toContain('Ranking do desafio');
+  expect(html).toContain('Este desafio já terminou: as creators não veem mais este ranking.');
+});
+
+it('equipe: campanha encerrada com mais de um desafio, o aviso fala no plural', () => {
+  const dois = { ...encerrado, challenges: ['Look de inverno', 'Look de outono'] };
+  const ranking: RankingView = {
+    ...equipe,
+    campaigns: [natal, dois],
+    scope: 'campaign',
+    campaignId: dois.id,
+    campaignName: dois.name,
+    challenges: dois.challenges,
+  };
+  const html = renderToStaticMarkup(createElement(RankingScreen, { ranking }));
+
+  expect(html).toContain('Ranking dos desafios');
+  expect(html).toContain('Estes desafios já terminaram: as creators não veem mais este ranking.');
+  expect(html).not.toContain('Este desafio já terminou');
+});
+
+it('equipe: o desafio em andamento não leva o aviso de encerrado', () => {
+  const ranking: RankingView = {
+    ...equipe,
+    scope: 'campaign',
+    campaignId: natal.id,
+    campaignName: natal.name,
+    challenges: natal.challenges,
+  };
+  const html = renderToStaticMarkup(createElement(RankingScreen, { ranking }));
+
+  expect(html).toContain('Ranking do desafio');
+  expect(html).not.toContain('Este desafio já terminou');
+});
+
+it('creator sem desafio em andamento: só o ranking do mês, sem a barra de escolha', () => {
+  const html = renderToStaticMarkup(createElement(RankingScreen, { ranking: month }));
+
+  expect(html).toContain('Ranking geral do mês');
+  expect(html).toContain('Sua posição');
+  expect(html).not.toContain('Escolha do ranking');
+  expect(html).not.toContain('Administração');
 });

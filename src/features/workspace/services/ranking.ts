@@ -1,7 +1,7 @@
 import 'server-only';
 import { Query } from 'node-appwrite';
 import { databaseId, listTableRows, operationsConfigured, opsTables } from '@/lib/appwrite/data';
-import { isVisibleToCreators } from '../domain/catalog';
+import { challengeEnded, isVisibleToCreators } from '../domain/catalog';
 import {
   periodKey,
   periodLabel,
@@ -31,6 +31,12 @@ export type RankingRow = {
   isViewer: boolean;
 };
 
+/**
+ * Quem está olhando o ranking. A creator vê o do mês e o dos desafios em
+ * andamento; a equipe (painel) vê também os encerrados e não tem posição própria.
+ */
+export type RankingAudience = 'creator' | 'staff';
+
 /** Campanha com classificação própria: a soma dos desafios publicados nela. */
 export type RankingCampaign = {
   id: string;
@@ -39,9 +45,16 @@ export type RankingCampaign = {
   endsAt: string;
   /** Desafios visíveis à creator que somam nesta classificação. */
   challenges: string[];
+  /**
+   * Todos os desafios visíveis da campanha já terminaram: `closed` ou prazo
+   * vencido, a mesma regra da lista de Desafios. A creator não recebe campanha
+   * encerrada; só a equipe.
+   */
+  ended: boolean;
 };
 
 export type RankingView = {
+  audience: RankingAudience;
   /**
    * `month`: ranking geral do ciclo — todos os pontos aprovados no mês, de
    * atividades diárias e de desafios (Regulamento §4.1 e §5). `campaign`:
@@ -108,8 +121,11 @@ async function removedCreatorIds(candidates: string[]) {
  * têm classificação. Uma campanha sem desafio (uma duplicata criada por engano,
  * por exemplo) não vira opção de ranking vazia, e um nome repetido deixa de
  * esconder a campanha que de fato pontua.
+ *
+ * `ended` diz se TODOS os desafios visíveis dela já terminaram. Um desafio em
+ * rascunho não conta (a creator não o vê), então não mantém a campanha viva.
  */
-async function rankingCampaigns(secret: string): Promise<RankingCampaign[]> {
+async function rankingCampaigns(secret: string, now: Date): Promise<RankingCampaign[]> {
   const campaigns = await listSession(
     secret,
     SCOPE,
@@ -134,6 +150,7 @@ async function rankingCampaigns(secret: string): Promise<RankingCampaign[]> {
       name: text(document.name),
       campaignId: text(document.campaignId),
       status: text(document.status),
+      endsAt: text(document.endsAt),
     }),
     {
       queries: [
@@ -147,17 +164,19 @@ async function rankingCampaigns(secret: string): Promise<RankingCampaign[]> {
     },
   );
   if (challenges.state !== 'ok') return [];
-  const byCampaign = new Map<string, string[]>();
+  const byCampaign = new Map<string, { names: string[]; running: boolean }>();
   for (const challenge of challenges.items) {
     if (!challenge.campaignId || !isVisibleToCreators(challenge.status)) continue;
-    byCampaign.set(challenge.campaignId, [
-      ...(byCampaign.get(challenge.campaignId) ?? []),
-      challenge.name,
-    ]);
+    const group = byCampaign.get(challenge.campaignId) ?? { names: [], running: false };
+    group.names.push(challenge.name);
+    // "Em andamento" é o contrário de "encerrado" na lista de Desafios.
+    group.running = group.running || !challengeEnded(challenge, now);
+    byCampaign.set(challenge.campaignId, group);
   }
-  return campaigns.items
-    .filter((campaign) => byCampaign.has(campaign.id))
-    .map((campaign) => ({ ...campaign, challenges: byCampaign.get(campaign.id) ?? [] }));
+  return campaigns.items.flatMap((campaign) => {
+    const group = byCampaign.get(campaign.id);
+    return group ? [{ ...campaign, challenges: group.names, ended: !group.running }] : [];
+  });
 }
 
 /**
@@ -168,6 +187,11 @@ async function rankingCampaigns(secret: string): Promise<RankingCampaign[]> {
  * atividades diárias e desafios. Com uma campanha escolhida (`?campanha=`),
  * mostra o ranking do desafio: só os pontos dos desafios daquela campanha.
  *
+ * A creator só enxerga o desafio EM ANDAMENTO (`audience: 'creator'`): o ranking
+ * de um desafio encerrado deixa de ser oferecido e um `?campanha=` antigo cai no
+ * ranking do mês. A equipe (`audience: 'staff'`) vê todos, com os encerrados
+ * marcados, e não tem posição própria: nenhuma linha é "você".
+ *
  * Nomes vêm só de `public_creator_profiles`, a projeção sanitizada aprovada
  * para leitura pública. Nada de `profiles` (PII) entra aqui: nem e-mail, nem
  * telefone, nem cidade, nem handle declarado.
@@ -177,11 +201,16 @@ export async function loadRanking(
   userId: string,
   selectedCampaignId?: string | null,
   now: Date = new Date(),
+  audience: RankingAudience = 'creator',
 ): Promise<RankingView> {
   const key = periodKey(now);
-  const campaigns = await rankingCampaigns(secret);
+  const offered = await rankingCampaigns(secret, now);
+  const campaigns = audience === 'staff' ? offered : offered.filter((item) => !item.ended);
   const campaign = campaigns.find((item) => item.id === selectedCampaignId) ?? null;
+  // Quem vê pela equipe não é participante: sem posição própria nem destaque.
+  const viewer = audience === 'staff' ? null : userId;
   const view = {
+    audience,
     scope: campaign ? ('campaign' as const) : ('month' as const),
     campaignId: campaign?.id ?? null,
     campaignName: campaign?.name ?? null,
@@ -211,7 +240,7 @@ export async function loadRanking(
   // A ACL da projeção é revogada na exclusão. O status também protege a
   // classificação de uma reconstrução que tenha iniciado antes desse commit.
   const removed = await removedCreatorIds([
-    userId,
+    ...(viewer ? [viewer] : []),
     ...entries.items.map((entry) => entry.userId),
     ...profiles.items.map((profile) => profile.userId),
   ]).catch(() => null);
@@ -248,9 +277,11 @@ export async function loadRanking(
     }
   }
   const ranked = rankEntries([...pointsByUser.values()]);
-  const own = positionOf(ranked, userId);
+  const own = viewer ? positionOf(ranked, viewer) : null;
   const foraDaJanela =
-    own || removed.has(userId) ? null : ownOutsideWindow(secret, scoped, inScope, userId);
+    !viewer || own || removed.has(viewer)
+      ? null
+      : ownOutsideWindow(secret, scoped, inScope, viewer);
 
   return {
     ...view,
@@ -259,7 +290,7 @@ export async function loadRanking(
         position: entry.position,
         earnedPoints: entry.earnedPoints,
         displayName: names.get(entry.userId) || 'Creator NUY',
-        isViewer: entry.userId === userId,
+        isViewer: entry.userId === viewer,
       })),
     ),
     own: own ? { position: own.position, earnedPoints: own.earnedPoints } : await foraDaJanela,

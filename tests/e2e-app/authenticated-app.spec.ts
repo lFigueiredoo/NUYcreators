@@ -213,9 +213,12 @@ test('ranking abre no geral do mês, mostra o do desafio e preserva a privacidad
   await expect(main).toContainText('300 pontos ganhos neste desafio');
   await expect(main).toContainText('900 pontos ganhos');
   await expect(main).not.toContainText('4.820');
-  await main.getByRole('link', { name: 'Desafio: Look de inverno' }).click();
-  await expect(main).not.toContainText('300 pontos ganhos');
-  await expect(main).toContainText('3.900 pontos ganhos');
+  // O desafio que já terminou (prazo vencido) não é mais oferecido à creator…
+  await expect(main.getByRole('link', { name: /Look de inverno/ })).toHaveCount(0);
+  // …e um link antigo para ele cai no ranking do mês, sem os pontos do desafio.
+  await openApp(page, '/app/ranking?campanha=campanha-anterior');
+  await expect(page.locator('h1')).toContainText('Ranking geral do mês');
+  await expect(main).not.toContainText('3.900');
 });
 
 test('o ranking se atualiza sozinho com a página aberta', async ({ page }) => {
@@ -266,6 +269,18 @@ test('o desafio leva ao ranking dele', async ({ page }) => {
   await link.click();
   await expect(page.locator('h1')).toContainText('Ranking do desafio');
   await expect(page.locator('main')).toContainText('Pontos ganhos em Reels de verão NUY.');
+});
+
+test('o desafio encerrado leva ao ranking do mês, não ao dele', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  await openApp(page, '/app/desafios/look-de-inverno');
+  const main = page.locator('main');
+  await expect(main.getByRole('link', { name: 'Ver ranking do mês' })).toHaveAttribute(
+    'href',
+    '/app/ranking',
+  );
+  await expect(main).toContainText('Este desafio terminou');
+  await expect(main.getByRole('link', { name: 'Ver ranking do desafio' })).toHaveCount(0);
 });
 
 test('isolamento: cada sessão vê só os próprios dados', async ({ page }) => {
