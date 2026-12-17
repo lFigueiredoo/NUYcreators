@@ -4,8 +4,33 @@ import {
   rollbackTransaction,
   type Refusal,
 } from '../../../lib/appwrite/data/contract';
-import { failure, type CoreCode, type CoreContext, type CoreResult } from './context';
+import {
+  failure,
+  type CoreCode,
+  type CoreContext,
+  type CoreResult,
+  type PlatformRefusal,
+} from './context';
 import type { Staged } from './record';
+
+/**
+ * Avisa o host da recusa que virou `unavailable`, para o motivo real não sumir
+ * atrás da indisponibilidade genérica: uma coluna obrigatória em produção que o
+ * manifesto declara opcional recusou todo envio diário por dias sem deixar
+ * rastro. Registrar é acessório — um aviso que falha não troca o resultado.
+ */
+function report(ctx: CoreContext, stage: PlatformRefusal['stage'], error: unknown) {
+  const { code, type } = (error ?? {}) as { code?: unknown; type?: unknown };
+  try {
+    ctx.onPlatformRefusal?.({
+      stage,
+      code: typeof code === 'number' ? code : 0,
+      type: typeof type === 'string' && type ? type : 'unknown',
+    });
+  } catch {
+    // O resultado já está decidido; o log é que ficou sem esta linha.
+  }
+}
 
 /**
  * Uma operação de negócio = uma transação, sempre pelo mesmo caminho.
@@ -29,7 +54,8 @@ export async function inTransaction<T>(
   let transactionId: string;
   try {
     transactionId = (await ctx.tables.createTransaction({ ttl: 120 })).$id;
-  } catch {
+  } catch (error) {
+    report(ctx, 'open', error);
     return failure('unavailable', true);
   }
   const tx: Staged = { transactionId };
@@ -47,7 +73,10 @@ export async function inTransaction<T>(
       // outro 400 no commit é anomalia e sobe, em vez de virar "conflito".
       if (refusal.code === 400 && refusal.type === 'attribute_limit_exceeded')
         return failure(codes.bound ?? 'conflict');
-      if (typeof refusal.code === 'number') return failure('unavailable', true);
+      if (typeof refusal.code === 'number') {
+        report(ctx, 'commit', error);
+        return failure('unavailable', true);
+      }
       throw error;
     }
     return result;
@@ -57,7 +86,10 @@ export async function inTransaction<T>(
     // NOSSO e sobe: um id fora do limite de 36 caracteres ficou escondido atrás
     // de um 503 até uma sonda mostrar a causa — defeito não se disfarça de
     // "tente de novo em instantes".
-    if (typeof (error as { code?: unknown }).code === 'number') return failure('unavailable', true);
+    if (typeof (error as { code?: unknown }).code === 'number') {
+      report(ctx, 'run', error);
+      return failure('unavailable', true);
+    }
     throw error;
   } finally {
     if (!settled) await rollbackTransaction(ctx.tables, transactionId).catch(() => undefined);

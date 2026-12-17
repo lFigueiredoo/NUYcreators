@@ -113,11 +113,14 @@ export async function startStack({
   appwriteEndpoint = null,
   academyTest = false,
   approvalTest = false,
+  registrationTest = false,
+  verificationFailures = 0,
 } = {}) {
   const stub = await startStub({
     port: STUB_PORT,
     academyFixture: academyTest,
-    approvalFixture: approvalTest,
+    approvalFixture: approvalTest || registrationTest,
+    verificationFailures,
   });
   const endpoint = appwriteEndpoint ?? stub.endpoint;
 
@@ -138,15 +141,17 @@ export async function startStack({
         // de operação (telas dizem o estado real em vez de gravar). Definida
         // como string vazia, ela tem precedência sobre o `.env.local` de quem
         // roda — sem isto, ter a chave no ambiente mudaria o que o teste mede.
-        APPWRITE_OPS_API_KEY: academyTest || approvalTest ? 'stub-ops-key' : '',
+        APPWRITE_OPS_API_KEY: academyTest || approvalTest || registrationTest ? 'stub-ops-key' : '',
         APPWRITE_ACADEMY_ENABLED: academyTest ? 'true' : 'false',
         // A chave de MÍDIA é oposta: ligada por padrão, para o caminho de arquivo
         // ser exercitado de verdade (o stub cobra a chave, como o Appwrite).
         APPWRITE_MEDIA_API_KEY: mediaKey,
         APPWRITE_FUNCTIONS_ENABLED: 'false',
         APPWRITE_TRANSACTIONS_VERIFIED: 'false',
-        APPWRITE_REGISTRATION_ENABLED: 'false',
-        ...(approvalTest ? { NUY_TERMS_VERSION: stub.termsVersion, NUY_MINIMUM_AGE: '18' } : {}),
+        APPWRITE_REGISTRATION_ENABLED: registrationTest ? 'true' : 'false',
+        ...(approvalTest || registrationTest
+          ? { NUY_TERMS_VERSION: stub.termsVersion, NUY_MINIMUM_AGE: '18' }
+          : {}),
         AUTH_RATE_LIMIT_VERIFIED: 'true',
         // Certificado self-signed do stub: só o servidor de teste o vê.
         NODE_TLS_REJECT_UNAUTHORIZED: '0',

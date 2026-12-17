@@ -9,10 +9,12 @@ import styles from './approvals.module.css';
 export function ApprovalReviewForm({
   userId,
   status,
+  revision,
   onboarded,
 }: {
   userId: string;
   status: AccountApprovalStatus;
+  revision: string | null;
   onboarded: boolean;
 }) {
   const id = useId();
@@ -23,6 +25,7 @@ export function ApprovalReviewForm({
     <form action={action} className={styles.reviewForm} aria-label="Decidir sobre o cadastro">
       <input type="hidden" name="userId" value={userId} />
       <input type="hidden" name="expectedStatus" value={status} />
+      <input type="hidden" name="expectedRevision" value={revision ?? ''} />
       <fieldset className={styles.decisions} disabled={pending}>
         <legend>Decisão sobre o acesso</legend>
         <label className={styles.decisionOption}>
@@ -37,17 +40,19 @@ export function ApprovalReviewForm({
           />
           <Check size={16} aria-hidden="true" /> Aprovar conta
         </label>
-        <label className={styles.decisionOption}>
-          <input
-            type="radio"
-            name="decision"
-            value="reject"
-            checked={decision === 'reject'}
-            onChange={() => setDecision('reject')}
-            required
-          />
-          <X size={16} aria-hidden="true" /> Recusar cadastro
-        </label>
+        {status === 'pending_review' ? (
+          <label className={styles.decisionOption}>
+            <input
+              type="radio"
+              name="decision"
+              value="reject"
+              checked={decision === 'reject'}
+              onChange={() => setDecision('reject')}
+              required
+            />
+            <X size={16} aria-hidden="true" /> Recusar cadastro
+          </label>
+        ) : null}
       </fieldset>
       {!onboarded ? (
         <p className={styles.hint}>

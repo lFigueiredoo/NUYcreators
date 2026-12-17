@@ -6,6 +6,7 @@ import {
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
+import { lockCreatorAccount } from '../../accounts/core/account-write';
 import { done, failure, requiresStaff, type CoreContext, type CoreResult } from './context';
 import { periodKey } from './ids';
 import { creditPoints } from './ledger';
@@ -91,7 +92,17 @@ export async function moderationQueue(
     tableId: 'challenge_submissions',
     queries: [Query.equal('status', 'pending'), Query.orderAsc('submittedAt'), Query.limit(limit)],
   });
-  const challengeIds = [...new Set(page.rows.map((row) => text(row.challengeId)).filter(Boolean))];
+  const challengeIds = [
+    ...new Set(
+      page.rows
+        .filter((row) => !row.dailyActivityId)
+        .map((row) => text(row.challengeId))
+        .filter(Boolean),
+    ),
+  ];
+  const activityIds = [
+    ...new Set(page.rows.map((row) => text(row.dailyActivityId)).filter(Boolean)),
+  ];
   const challenges = new Map<string, Row>();
   if (challengeIds.length) {
     // Uma consulta cobre toda a página. A versão anterior fazia um `getRow`
@@ -103,12 +114,22 @@ export async function moderationQueue(
     }).catch(() => ({ rows: [], total: 0 }));
     for (const challenge of related.rows) challenges.set(String(challenge.$id), challenge);
   }
+  const activities = new Map<string, Row>();
+  if (activityIds.length) {
+    const related = await listTableRows(ctx.tables, {
+      databaseId: ctx.databaseId,
+      tableId: 'daily_activities',
+      queries: [Query.equal('$id', activityIds), Query.limit(activityIds.length)],
+    }).catch(() => ({ rows: [], total: 0 }));
+    for (const activity of related.rows) activities.set(String(activity.$id), activity);
+  }
   const items: QueueItem[] = [];
   for (const row of page.rows) {
     const challengeId = text(row.challengeId);
     // O nome do desafio é contexto de leitura. Não podendo ler, a fila mostra o
     // identificador em vez de inventar um título.
-    const challenge = challenges.get(challengeId);
+    const activityId = text(row.dailyActivityId);
+    const challenge = activityId ? activities.get(activityId) : challenges.get(challengeId);
     items.push({
       submissionId: String(row.$id),
       challengeId,
@@ -163,29 +184,35 @@ export async function moderateSubmission(
         return failure('conflict');
 
       const ownerId = text(submission.userId);
-      const challengeId = text(submission.challengeId);
-      let challenge: Row | null = null;
-      try {
-        challenge = await getTableRow(ctx.tables, {
+      if (input.decision === 'approve') {
+        const owner = await getTableRow(ctx.tables, {
           databaseId: ctx.databaseId,
-          tableId: 'challenges',
-          rowId: challengeId,
-          transactionId: tx.transactionId,
-        });
-      } catch (error) {
-        if (!isAbsent(error)) throw error;
-      }
-      if (!challenge && text(submission.dailyActivityId)) {
-        challenge = await getTableRow(ctx.tables, {
-          databaseId: ctx.databaseId,
-          tableId: 'daily_activities',
-          rowId: text(submission.dailyActivityId),
+          tableId: 'users',
+          rowId: ownerId,
           transactionId: tx.transactionId,
         }).catch((error: unknown) => {
           if (isAbsent(error)) return null;
           throw error;
         });
+        if (owner?.status === 'removed' || (owner?.authUserId && owner.authUserId !== ownerId))
+          return failure('conflict');
+        if (owner?.authUserId === ownerId) {
+          const lockedOwner = await lockCreatorAccount(ctx, tx, ownerId);
+          if (lockedOwner.status === 'removed' || lockedOwner.authUserId !== ownerId)
+            return failure('conflict');
+        }
       }
+      const challengeId = text(submission.challengeId);
+      const dailyActivityId = text(submission.dailyActivityId);
+      const challenge = await getTableRow(ctx.tables, {
+        databaseId: ctx.databaseId,
+        tableId: dailyActivityId ? 'daily_activities' : 'challenges',
+        rowId: dailyActivityId || challengeId,
+        transactionId: tx.transactionId,
+      }).catch((error: unknown) => {
+        if (isAbsent(error)) return null;
+        throw error;
+      });
 
       await updateTableRow(ctx.tables, {
         databaseId: ctx.databaseId,

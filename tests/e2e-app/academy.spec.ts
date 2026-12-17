@@ -199,7 +199,13 @@ test('Admin vê gestão e editor com prévia e ações de persistência', async 
     await page.goto(`${stack.origin}/admin/academia/comentarios`);
     await expect(page.getByRole('heading', { name: 'Comentários', level: 1 })).toBeVisible();
     await expect(page.getByText('Aula · A voz que é sua').first()).toBeVisible();
-    await expect(page.getByText(/Ana Beatriz · Visível/).first()).toBeVisible();
+    const queue = page.getByRole('region', { name: 'Fila de comentários' });
+    await expect(queue.getByRole('heading', { name: 'Precisam de atenção' })).toBeVisible();
+    await expect(queue.getByText('Ana Beatriz', { exact: true }).first()).toBeVisible();
+    await expect(queue.getByText('Visível', { exact: true }).first()).toBeVisible();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1)).toBe(
+      false,
+    );
     await expect(page.getByText('Status desconhecido', { exact: false })).toBeVisible();
     await expect(page.getByRole('heading', { name: 'Denúncias' })).toBeVisible();
     await expect(page.getByText('Verificar o contexto deste comentário.', { exact: true })).toBeVisible();
@@ -328,12 +334,15 @@ test('Academia V2: Admin publica, Creator conclui e comenta, equipe aprova e res
     await page.goto(`${stack.origin}/admin/academia/comentarios`);
     const thread = page.locator('article').filter({ hasText: 'Aprendi com esta aula V2.' });
     await expect(thread).toBeVisible();
+    await expect(thread.getByRole('button', { name: 'Aprovar' })).toBeHidden();
+    await thread.getByText('Revisar comentário', { exact: true }).click();
     await thread.getByRole('button', { name: 'Aprovar' }).click();
     await expect(thread.getByText('Visível', { exact: false })).toBeVisible();
     await thread.getByRole('textbox', { name: 'Resposta da equipe' }).fill('Equipe NUY: obrigada por participar!');
     await thread.getByRole('button', { name: 'Responder como equipe' }).click();
     const reply = page.locator('article').filter({ hasText: 'Equipe NUY: obrigada por participar!' });
     await expect(reply).toBeVisible();
+    await reply.getByText('Revisar comentário', { exact: true }).click();
     await reply.getByRole('button', { name: 'Aprovar' }).click();
     await expect(reply.getByText('Visível', { exact: false })).toBeVisible();
     await creator.reload();

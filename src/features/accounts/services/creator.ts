@@ -1,21 +1,29 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
 import { cookies } from 'next/headers';
+import { Query } from 'node-appwrite';
 import { currentUser, SESSION_COOKIE } from '@/lib/appwrite/server';
 import {
   databaseId,
   getTableRow,
+  listTableRows,
   operationsConfigured,
   opsTables,
   sessionTables,
 } from '@/lib/appwrite/data';
 import { sessionRoles } from '@/lib/security/authorization';
 import { CURRENT_LEGAL_CONSENT_VERSION } from '@/features/legal/versions';
+import type { OnboardingDraft } from '@/features/profiles/schemas/onboarding';
 import { ensureCreatorApplication } from '../core/approval';
-import { approvalRowId, parseApprovalRecord, type ApplicationRecord } from '../domain/approval';
+import {
+  accountApprovalStatus,
+  approvalRowId,
+  parseApprovalRecord,
+  type AccountApprovalStatus,
+  type ApplicationRecord,
+} from '../domain/approval';
 
-export type CreatorApprovalState =
-  'active' | 'pending_review' | 'rejected' | 'missing' | 'unavailable';
+export type CreatorApprovalState = AccountApprovalStatus | 'missing';
 
 /** A decisão é da linha privada de usuários, nunca de cookie ou preferências. */
 export async function currentAccountApproval(
@@ -29,9 +37,7 @@ export async function currentAccountApproval(
       rowId: userId,
     });
     if (row.authUserId !== userId) return 'unavailable';
-    if (row.status === 'active' || row.status === 'pending_review' || row.status === 'rejected')
-      return row.status;
-    return 'unavailable';
+    return accountApprovalStatus(row.status);
   } catch (error) {
     if ((error as { code?: number }).code === 404) return 'missing';
     console.error('[account:approval] consulta indisponível', {
@@ -83,4 +89,44 @@ export async function ownCreatorApplication(
   } catch {
     return null;
   }
+}
+
+export async function ownCreatorCorrectionDraft(
+  secret: string,
+  userId: string,
+): Promise<OnboardingDraft> {
+  const tables = sessionTables(secret);
+  const db = databaseId();
+  const [profile, socials] = await Promise.all([
+    getTableRow(tables, { databaseId: db, tableId: 'profiles', rowId: userId }).catch((error) => {
+      if ((error as { code?: number }).code === 404) return null;
+      throw error;
+    }),
+    listTableRows(tables, {
+      databaseId: db,
+      tableId: 'social_accounts',
+      queries: [Query.equal('userId', userId), Query.limit(100)],
+    }),
+  ]);
+  if (profile && profile.userId !== userId) throw new Error('profile_owner_mismatch');
+  const draft: OnboardingDraft = {};
+  for (const key of [
+    'name',
+    'phone',
+    'city',
+    'state',
+    'birthDate',
+    'niche',
+    'creatorType',
+  ] as const) {
+    const value = profile?.[key];
+    if (typeof value === 'string' && value)
+      draft[key] = key === 'birthDate' ? value.slice(0, 10) : value;
+  }
+  for (const row of socials.rows) {
+    if (row.userId !== userId || typeof row.canonicalUrl !== 'string') continue;
+    if (row.platform === 'instagram' || row.platform === 'tiktok' || row.platform === 'youtube')
+      draft[row.platform] = row.canonicalUrl;
+  }
+  return draft;
 }

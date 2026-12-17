@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Megaphone,
   Sparkles,
+  Trophy,
   Users,
   UserCheck,
   type LucideIcon,
@@ -37,6 +38,7 @@ export type AdminDestination =
   | 'rewards'
   | 'campaigns'
   | 'influencers'
+  | 'ranking'
   | 'reports';
 
 export type AdminNavEntry = {
@@ -136,6 +138,14 @@ export const adminNavEntries: AdminNavEntry[] = [
     icon: Megaphone,
     capability: 'manage-catalog',
     section: 'Catálogo',
+  },
+  {
+    id: 'ranking',
+    label: 'Ranking',
+    href: '/admin/ranking',
+    icon: Trophy,
+    capability: 'view-audit',
+    section: 'Análise',
   },
   {
     id: 'reports',

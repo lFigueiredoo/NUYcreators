@@ -12,6 +12,7 @@ import { Pill } from '@/features/workspace/components/ui/pill';
 import type { AdminOutcome } from '../services/console';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
+import organization from '../styles/submissions-organization.module.css';
 import { stampIn } from './format';
 import { Outcome, Table } from './shared';
 
@@ -30,6 +31,20 @@ export type SubmissionFilters = {
   to: string;
 };
 
+function statusFilterHref(filters: SubmissionFilters, status: 'all' | 'pending') {
+  const query = new URLSearchParams(
+    [
+      ['estado', status === 'all' ? '' : status],
+      ['desafio', filters.challengeId],
+      ['criadora', filters.userId],
+      ['de', filters.from],
+      ['ate', filters.to],
+    ].filter(([, value]) => value),
+  );
+  const search = query.toString();
+  return search ? `/admin/submissoes?${search}` : '/admin/submissoes';
+}
+
 export function SubmissionsScreen({
   submissions,
   challenges,
@@ -47,75 +62,98 @@ export function SubmissionsScreen({
       <ScreenHeader
         kicker="Administração"
         title="Submissões"
-        intro="Tudo o que as creators enviaram, com o estado em que está. A decisão acontece na tela de cada envio."
+        intro="Acompanhe os envios das creators e abra cada envio para analisar."
       />
 
-      <form className={styles.filters} method="get" action="/admin/submissoes">
-        <div className={styles.filterField}>
-          <label htmlFor="filtro-estado">Estado</label>
-          <select id="filtro-estado" name="estado" defaultValue={filters.status}>
-            <option value="all">Todos os estados</option>
-            {STATUSES.map((status) => (
-              <option key={status} value={status}>
-                {submissionView(status).label}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className={styles.filterField}>
-          <label htmlFor="filtro-desafio">Desafio</label>
-          {challenges.ok ? (
-            <select id="filtro-desafio" name="desafio" defaultValue={filters.challengeId}>
-              <option value="">Todos os desafios</option>
-              {challenges.value.items.map((challenge) => (
-                <option key={challenge.challengeId} value={challenge.challengeId}>
-                  {challenge.name}
+      <div className={organization.filterPanel}>
+        <nav className={organization.shortcuts} aria-label="Atalhos de estado">
+          <Link
+            href={statusFilterHref(filters, 'all')}
+            className={organization.shortcut}
+            aria-current={filters.status === 'all' ? 'page' : undefined}
+          >
+            Todos os estados
+          </Link>
+          <Link
+            href={statusFilterHref(filters, 'pending')}
+            className={`${organization.shortcut} ${organization.pendingShortcut}`}
+            aria-current={filters.status === 'pending' ? 'page' : undefined}
+          >
+            {submissionView('pending').label}
+          </Link>
+        </nav>
+        <form
+          key={JSON.stringify(filters)}
+          className={`${styles.filters} ${organization.fields}`}
+          method="get"
+          action="/admin/submissoes"
+        >
+          <div className={styles.filterField}>
+            <label htmlFor="filtro-estado">Estado</label>
+            <select id="filtro-estado" name="estado" defaultValue={filters.status}>
+              <option value="all">Todos os estados</option>
+              {STATUSES.map((status) => (
+                <option key={status} value={status}>
+                  {submissionView(status).label}
                 </option>
               ))}
             </select>
-          ) : (
-            // Sem leitura do catálogo (papel só de moderação), o filtro continua
-            // existindo — por id, que é o que o banco filtra.
+          </div>
+
+          <div className={`${styles.filterField} ${organization.challengeField}`}>
+            <label htmlFor="filtro-desafio">Desafio</label>
+            {challenges.ok ? (
+              <select id="filtro-desafio" name="desafio" defaultValue={filters.challengeId}>
+                <option value="">Todos os desafios</option>
+                {challenges.value.items.map((challenge) => (
+                  <option key={challenge.challengeId} value={challenge.challengeId}>
+                    {challenge.name}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              // Sem leitura do catálogo (papel só de moderação), o filtro continua
+              // existindo — por id, que é o que o banco filtra.
+              <input
+                id="filtro-desafio"
+                name="desafio"
+                defaultValue={filters.challengeId}
+                placeholder="id do desafio"
+                maxLength={36}
+              />
+            )}
+          </div>
+
+          <div className={styles.filterField}>
+            <label htmlFor="filtro-criadora">Criadora (id)</label>
             <input
-              id="filtro-desafio"
-              name="desafio"
-              defaultValue={filters.challengeId}
-              placeholder="id do desafio"
+              id="filtro-criadora"
+              name="criadora"
+              defaultValue={filters.userId}
+              placeholder="id da conta"
               maxLength={36}
             />
-          )}
-        </div>
-
-        <div className={styles.filterField}>
-          <label htmlFor="filtro-criadora">Criadora (id)</label>
-          <input
-            id="filtro-criadora"
-            name="criadora"
-            defaultValue={filters.userId}
-            placeholder="id da conta"
-            maxLength={36}
-          />
-        </div>
-        <div className={styles.filterField}>
-          <label htmlFor="filtro-de">Enviados de</label>
-          <input id="filtro-de" name="de" type="date" defaultValue={filters.from} />
-        </div>
-        <div className={styles.filterField}>
-          <label htmlFor="filtro-ate">até</label>
-          <input id="filtro-ate" name="ate" type="date" defaultValue={filters.to} />
-        </div>
-        <div className={styles.actions}>
-          <button type="submit" className={`${appStyles.button} ${appStyles.buttonGhost}`}>
-            Filtrar
-          </button>
-          {filtered ? (
-            <Link href="/admin/submissoes" className={styles.tableLink}>
-              Limpar
-            </Link>
-          ) : null}
-        </div>
-      </form>
+          </div>
+          <div className={`${styles.filterField} ${organization.dateField}`}>
+            <label htmlFor="filtro-de">Enviados de</label>
+            <input id="filtro-de" name="de" type="date" defaultValue={filters.from} />
+          </div>
+          <div className={`${styles.filterField} ${organization.dateField}`}>
+            <label htmlFor="filtro-ate">Até</label>
+            <input id="filtro-ate" name="ate" type="date" defaultValue={filters.to} />
+          </div>
+          <div className={`${styles.actions} ${organization.filterActions}`}>
+            <button type="submit" className={`${appStyles.button} ${appStyles.buttonGhost}`}>
+              Filtrar
+            </button>
+            {filtered ? (
+              <Link href="/admin/submissoes" className={styles.tableLink}>
+                Limpar
+              </Link>
+            ) : null}
+          </div>
+        </form>
+      </div>
 
       <Outcome result={submissions} what="a lista de submissões">
         {(value) =>
@@ -129,53 +167,63 @@ export function SubmissionsScreen({
               }
             />
           ) : (
-            <Table
-              caption="Submissões das creators"
-              head={
-                <>
-                  <th>Criadora</th>
-                  <th>Desafio</th>
-                  <th>Estado</th>
-                  <th>Enviado em</th>
-                  <th className={styles.tableNum}>Revisão</th>
-                  <th />
-                </>
-              }
-            >
-              {value.items.map((submission) => (
-                <tr key={submission.submissionId}>
-                  <td>
-                    <Link
-                      href={`/admin/creators/${submission.userId}`}
-                      className={styles.tableLink}
-                    >
-                      {submission.creatorName}
-                    </Link>
-                  </td>
-                  <td className={styles.tableWide}>
-                    <Link
-                      href={submission.dailyActivityName ? '/admin/desafios-diarios' : `/admin/desafios/${submission.challengeId}`}
-                      className={styles.tableLink}
-                    >
-                      {submission.dailyActivityName || submission.challengeName}
-                    </Link>
-                  </td>
-                  <td>
-                    <Pill view={submissionView(submission.status)} />
-                  </td>
-                  <td className={styles.tableNowrap}>{stampIn(submission.submittedAt)}</td>
-                  <td className={styles.tableNum}>{submission.revision}</td>
-                  <td className={styles.tableNowrap}>
-                    <Link
-                      href={`/admin/submissoes/${submission.submissionId}`}
-                      className={styles.tableLink}
-                    >
-                      Analisar
-                    </Link>
-                  </td>
-                </tr>
-              ))}
-            </Table>
+            <div className={organization.results}>
+              <Table
+                caption="Submissões das creators"
+                head={
+                  <>
+                    <th>Criadora</th>
+                    <th>Desafio</th>
+                    <th>Estado</th>
+                    <th>Enviado em</th>
+                    <th className={organization.revision}>Revisão</th>
+                    <th className={organization.actionColumn}>Ação</th>
+                  </>
+                }
+              >
+                {value.items.map((submission) => (
+                  <tr
+                    key={submission.submissionId}
+                    className={organization.row}
+                    data-pending={submission.status === 'pending'}
+                  >
+                    <td>
+                      <Link
+                        href={`/admin/creators/${submission.userId}`}
+                        className={styles.tableLink}
+                      >
+                        {submission.creatorName}
+                      </Link>
+                    </td>
+                    <td className={styles.tableWide}>
+                      <Link
+                        href={
+                          submission.dailyActivityName
+                            ? '/admin/desafios-diarios'
+                            : `/admin/desafios/${submission.challengeId}`
+                        }
+                        className={styles.tableLink}
+                      >
+                        {submission.dailyActivityName || submission.challengeName}
+                      </Link>
+                    </td>
+                    <td>
+                      <Pill view={submissionView(submission.status)} />
+                    </td>
+                    <td className={styles.tableNowrap}>{stampIn(submission.submittedAt)}</td>
+                    <td className={organization.revision}>{submission.revision}</td>
+                    <td className={organization.actionColumn}>
+                      <Link
+                        href={`/admin/submissoes/${submission.submissionId}`}
+                        className={organization.analyze}
+                      >
+                        Analisar
+                      </Link>
+                    </td>
+                  </tr>
+                ))}
+              </Table>
+            </div>
           )
         }
       </Outcome>
@@ -222,12 +270,23 @@ function SubmissionDetail({ submission }: { submission: AdminSubmissionDetail })
     <div className={styles.stack}>
       <ScreenHeader
         kicker="Envio"
-        title={submission.challengeName}
+        title={submission.dailyActivityName || submission.challengeName}
         intro={`Enviado em ${stampIn(submission.submittedAt)} · revisão ${submission.revision}`}
         action={<Pill view={submissionView(submission.status)} />}
       />
-      {submission.fileId ? (
-        <p><a className={styles.tableLink} href={`/app/midia/${submission.fileId}`} target="_blank" rel="noreferrer">Abrir print/screenshot</a></p>
+      {submission.printAvailable ? (
+        <p>
+          <a
+            className={styles.tableLink}
+            href={`/admin/submissoes/${submission.submissionId}/print`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Abrir print do envio
+          </a>
+        </p>
+      ) : submission.fileId ? (
+        <p className={styles.formHint}>O print deste envio está indisponível para visualização.</p>
       ) : null}
 
       <div className={styles.cols}>

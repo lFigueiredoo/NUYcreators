@@ -1,13 +1,14 @@
 import { createHash } from 'node:crypto';
 
-export type AccountApprovalStatus = 'pending_review' | 'active' | 'rejected' | 'unavailable';
-export type ReviewedAccountStatus = Exclude<AccountApprovalStatus, 'unavailable'>;
+export type ReviewedAccountStatus = 'pending_review' | 'active' | 'rejected';
+export type AccountApprovalStatus = ReviewedAccountStatus | 'removed' | 'unavailable';
 
 export type ApplicationRecord = {
   userId: string;
   name: string;
   email: string;
   requestedAt: string;
+  revision: string | null;
   status: ReviewedAccountStatus;
   reviewedAt: string | null;
   reviewedBy: string | null;
@@ -30,11 +31,15 @@ export type CreatorApplicationPage = {
   items: CreatorApplication[];
   nextCursor: string | null;
   scanned: number;
+  unavailableCount: number;
 };
 
 /** Source of truth is the protected users row, never Account preferences. */
 export function accountApprovalStatus(value: unknown): AccountApprovalStatus {
-  return value === 'active' || value === 'pending_review' || value === 'rejected'
+  return value === 'active' ||
+    value === 'pending_review' ||
+    value === 'rejected' ||
+    value === 'removed'
     ? value
     : 'unavailable';
 }
@@ -45,6 +50,17 @@ export function approvalKey(userId: string): string {
 
 export function approvalRowId(userId: string): string {
   return createHash('sha256').update(approvalKey(userId)).digest('hex').slice(0, 36);
+}
+
+export function isApplicationRevision(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value)
+  );
+}
+
+export function approvalMetadata(record: ApplicationRecord) {
+  return { key: approvalKey(record.userId), valueJson: JSON.stringify(record), public: false };
 }
 
 /** Metadata is personal and private. It never authorizes access by itself. */
@@ -61,11 +77,12 @@ export function parseApprovalRecord(
     if (expectedUserId && data.userId !== expectedUserId) return null;
     if (row.key !== approvalKey(data.userId)) return null;
     const status = accountApprovalStatus(data.status);
-    if (status === 'unavailable') return null;
+    if (status === 'unavailable' || status === 'removed') return null;
     if (
       typeof data.name !== 'string' ||
       typeof data.email !== 'string' ||
-      typeof data.requestedAt !== 'string'
+      typeof data.requestedAt !== 'string' ||
+      (data.revision != null && !isApplicationRevision(data.revision))
     )
       return null;
     return {
@@ -73,6 +90,7 @@ export function parseApprovalRecord(
       name: data.name,
       email: data.email,
       requestedAt: data.requestedAt,
+      revision: data.revision ?? null,
       status,
       reviewedAt: typeof data.reviewedAt === 'string' ? data.reviewedAt : null,
       reviewedBy: typeof data.reviewedBy === 'string' ? data.reviewedBy : null,

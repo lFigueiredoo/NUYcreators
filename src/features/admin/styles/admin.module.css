@@ -166,23 +166,27 @@
 }
 
 /* Selo do topo: deixa inequívoco que esta é uma superfície de operação. */
-.chip {
+.admin .chip {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   align-self: flex-start;
+  max-inline-size: calc(100% - 16px);
   margin: 0 8px;
-  padding: 5px 11px;
+  padding: 5px 8px;
   border-radius: 999px;
   border: 1px solid color-mix(in srgb, var(--app-gold) 38%, transparent);
   background: var(--app-gold-wash);
-  color: var(--app-gold-ink);
-  font-size: 0.62rem;
+  color: var(--app-navy-soft);
+  font-size: 0.75rem;
   font-weight: 600;
-  /* Uma linha só: o selo é curto de propósito para caber na largura da sidebar. */
   letter-spacing: 0.06em;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
   text-transform: uppercase;
+}
+
+.chip svg {
+  flex-shrink: 0;
 }
 
 .nav {

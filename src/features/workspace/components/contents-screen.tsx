@@ -9,6 +9,7 @@ import {
   type SubmissionTab,
 } from '../domain/status';
 import type { ContentEntry } from '../services/content';
+import { SubmitContentForm } from './core-forms';
 import { Card } from './ui/card';
 import { Pill } from './ui/pill';
 import { Block, ScreenHeader } from './ui/screen';
@@ -51,9 +52,11 @@ const EMPTY: Record<SubmissionTab, { title: string; text: string; action?: boole
 export function ContentsScreen({
   entries,
   tab,
+  dailySubmissionsEnabled = false,
 }: {
   entries: ContentEntry[] | null;
   tab: SubmissionTab;
+  dailySubmissionsEnabled?: boolean;
 }) {
   const counts = entries
     ? submissionTabs.map((entry) => ({
@@ -146,6 +149,23 @@ export function ContentsScreen({
                     >
                       Revisar e reenviar conteúdo <ArrowRight size={15} aria-hidden="true" />
                     </Link>
+                  ) : null}
+                  {submission.status === 'revision_requested' && submission.dailyActivityId ? (
+                    submission.dailyActivityActive && dailySubmissionsEnabled ? (
+                      <SubmitContentForm
+                        challengeId=""
+                        dailyActivityId={submission.dailyActivityId}
+                        daily
+                        revision={{
+                          submissionId: submission.id,
+                          version: submission.revision,
+                          url: submission.url ?? '',
+                        }}
+                        returnTo="/app/conteudos?aba=pending"
+                      />
+                    ) : (
+                      <p className={styles.statHint}>Reenvio indisponível no momento.</p>
+                    )
                   ) : null}
                 </div>
                 <div className={styles.itemAside}>

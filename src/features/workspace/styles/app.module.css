@@ -2458,6 +2458,27 @@
 
 /* -------------------------------------------------------------- ranking -- */
 
+/* A escolha entre o ranking geral do mês e o de cada desafio. O rótulo carrega
+   o nome do desafio — em produção passa de 40 caracteres —, então no telefone a
+   pílula quebra em duas linhas: o respiro vertical passa a ser dela, e o espaço
+   entre as pílulas e antes do cartão de posição é da linha, não do acaso. */
+.rankingScopes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--app-2);
+  margin-bottom: var(--app-5);
+}
+.rankingScopes .footNote {
+  flex-basis: 100%;
+  margin: 0;
+}
+.rankingScopes .button {
+  padding-block: 10px;
+  line-height: 1.3;
+  text-wrap: balance;
+}
+
 /* `auto-fit`: a grade se ajusta a quantas pessoas o ciclo tem. Com três, três
    colunas; com duas, duas; com uma, uma — sem uma terceira vaga vazia esperando
    gente que não existe. */
@@ -2564,6 +2585,20 @@
   font-size: 0.88rem;
   font-variant-numeric: tabular-nums;
   color: var(--app-navy-soft);
+}
+
+.rankPrizeNote {
+  margin: var(--app-2) 0 var(--app-4);
+  color: var(--app-navy-soft);
+}
+.rankPrize {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.rankPrize small {
+  color: var(--app-navy-soft);
+  line-height: 1.5;
 }
 
 /* --------------------------------------------------------- notificações -- */

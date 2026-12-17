@@ -1,17 +1,24 @@
 import { Query } from 'node-appwrite';
 import {
+  countTableRows,
   createTableRow,
   getTableRow,
   isAbsent,
+  isConflict,
   updateTableRow,
   type Row,
 } from '../../../lib/appwrite/data/contract';
 import { ownerReadPermissions } from '../../../lib/security/permissions';
+import { MEDIA_ID_PATTERN } from '../domain/media';
 import { done, failure, type CoreContext, type CoreResult } from './context';
 import { canonicalUrl, digest, platformFromUrl, rowId } from './ids';
 import { recordAudit, recordOutbox, recordSubmissionHistory } from './record';
 import { inTransaction } from './transaction';
-import { brasiliaDate } from '../../regulation/daily-activities';
+import {
+  brasiliaDate,
+  DAILY_ROW_ID_PATTERN,
+  DAILY_UPLOAD_SOURCE,
+} from '../../regulation/daily-activities';
 
 /**
  * Enviar conteúdo para um desafio.
@@ -51,80 +58,210 @@ export type SubmitResult = {
   /** `false` quando o mesmo conteúdo já estava registrado — repetição não é erro. */
   created: boolean;
   status: string;
+  /** Daily uploads only: true when this request's file is referenced by the submission. */
+  fileUsed?: boolean;
 };
 
 export type DailySubmitInput = {
   activityId: string;
-  url?: string | null;
-  fileId?: string | null;
+  url: string;
+  /** Created by the server action after validating the upload. */
+  fileId: string;
+  revision?: { submissionId: string; expectedRevision: number };
 };
 
-/**
- * Daily activities deliberately use the same submission table as normal
- * challenges. This keeps them in the existing moderation queue and ledger,
- * while rejected rows remain terminal and a new row can be submitted that day.
- */
+/** Reuses the original fingerprint and retry sequence for submissions already stored. */
+async function dailyFingerprint(
+  ctx: CoreContext,
+  transactionId: string | undefined,
+  base: string,
+  targetId?: string,
+): Promise<{ key: string; existing?: Row }> {
+  const page = 20;
+  for (let offset = 0; ; offset += page) {
+    const candidates = Array.from({ length: page }, (_, index) => {
+      const retry = offset + index;
+      return retry ? digest(base, `retry:${retry}`) : base;
+    });
+    const result = await ctx.tables.listRows({
+      databaseId: ctx.databaseId,
+      tableId: 'challenge_submissions',
+      queries: [Query.equal('contentFingerprint', candidates), Query.limit(page)],
+      transactionId,
+    });
+    const previous = new Map(result.rows.map((row) => [row.contentFingerprint, row]));
+    for (const key of candidates) {
+      const row = previous.get(key);
+      if (!row || row.$id === targetId) return { key };
+      if (row.status !== 'rejected') return { key, existing: row };
+    }
+  }
+}
+
 export async function submitDailyContent(
   ctx: CoreContext,
   input: DailySubmitInput,
 ): Promise<CoreResult<SubmitResult>> {
-  const activityId = (input.activityId ?? '').trim();
-  if (!activityId || activityId.length > 36 || !ctx.actor.userId) return failure('invalid');
-  const fileId = (input.fileId ?? '').trim();
-  const canonical = input.url ? canonicalUrl(input.url) : null;
-  if (input.url && input.url.trim() && !canonical) return failure('invalid');
-  if (!canonical && !fileId) return failure('invalid');
+  const activityId = input.activityId.trim();
+  const userId = ctx.actor.userId;
+  const fileId = input.fileId.trim();
+  const canonical = canonicalUrl(input.url);
+  const requestedRevision = input.revision;
+  if (!userId) return failure('unauthenticated');
+  if (
+    !DAILY_ROW_ID_PATTERN.test(activityId) ||
+    !MEDIA_ID_PATTERN.test(fileId) ||
+    !canonical ||
+    canonical.length > 2048 ||
+    (requestedRevision &&
+      (!DAILY_ROW_ID_PATTERN.test(requestedRevision.submissionId) ||
+        !Number.isSafeInteger(requestedRevision.expectedRevision) ||
+        requestedRevision.expectedRevision < 1))
+  )
+    return failure('invalid');
+
   return inTransaction<SubmitResult>(ctx, async (tx) => {
-    let activity: Row;
-    try {
-      activity = await getTableRow(ctx.tables, {
-        databaseId: ctx.databaseId, tableId: 'daily_activities', rowId: activityId,
+    const lookup = (tableId: string, rowId: string) =>
+      getTableRow(ctx.tables, {
+        databaseId: ctx.databaseId,
+        tableId,
+        rowId,
         transactionId: tx.transactionId,
+      }).catch((error: unknown) => {
+        if (isAbsent(error)) return null;
+        throw error;
       });
+    const activity = await lookup('daily_activities', activityId);
+    if (!activity) return failure('not_found');
+    if (activity.active !== true) return failure('not_published');
+    const target = requestedRevision
+      ? await lookup('challenge_submissions', requestedRevision.submissionId)
+      : null;
+    if (
+      requestedRevision &&
+      (!target || target.userId !== userId || target.dailyActivityId !== activityId)
+    )
+      return failure('not_found');
+    if (
+      target &&
+      (target.status !== 'revision_requested' ||
+        target.revision !== requestedRevision?.expectedRevision)
+    )
+      return failure('conflict');
+
+    const challengeId = `daily:${activityId}`;
+    const day = brasiliaDate(ctx.now);
+    const fingerprint = await dailyFingerprint(
+      ctx,
+      tx.transactionId,
+      digest(challengeId, userId, canonical),
+      requestedRevision?.submissionId,
+    );
+    if (fingerprint.existing) {
+      const existing = fingerprint.existing;
+      if (!target && existing.status === 'pending' && existing.activityDate === day)
+        return done({
+          submissionId: text(existing.$id),
+          challengeId,
+          status: 'pending',
+          revision: Number(existing.revision),
+          created: false,
+          fileUsed: false,
+        });
+      return failure('duplicate_content');
+    }
+
+    let submissionId = requestedRevision?.submissionId;
+    if (!submissionId) {
+      const queries = [
+        Query.equal('dailyActivityId', activityId),
+        Query.equal('userId', userId),
+        Query.equal('activityDate', day),
+      ];
+      const count = (extra: string[] = []) =>
+        countTableRows(ctx.tables, {
+          databaseId: ctx.databaseId,
+          tableId: 'challenge_submissions',
+          queries: [...queries, ...extra],
+          transactionId: tx.transactionId,
+        });
+      const total = await count();
+      const counted = await count([Query.notEqual('status', 'rejected')]);
+      if (
+        typeof activity.dailyLimit === 'number' &&
+        activity.dailyLimit > 0 &&
+        counted >= activity.dailyLimit
+      )
+        return failure('limit_reached');
+      // Envios simultâneos disputam o mesmo ID mesmo com links diferentes. Os
+      // rejeitados liberam cota e continuam no histórico, pelo qual o ID segue avançando.
+      submissionId = rowId('daily-sub', activityId, userId, day, total);
+    }
+
+    const revision = (requestedRevision?.expectedRevision ?? 0) + 1;
+    const data = {
+      canonicalUrl: canonical,
+      contentFingerprint: fingerprint.key,
+      fileId,
+      status: 'pending',
+      revision,
+      submittedAt: ctx.now.toISOString(),
+      moderationReason: '',
+    };
+    const row = {
+      databaseId: ctx.databaseId,
+      tableId: 'challenge_submissions',
+      rowId: submissionId,
+      transactionId: tx.transactionId,
+    };
+    try {
+      if (target) {
+        await updateTableRow(ctx.tables, {
+          ...row,
+          data: { ...data, reviewedBy: '', reviewedAt: null },
+        });
+      } else {
+        await createTableRow(ctx.tables, {
+          ...row,
+          permissions: ownerReadPermissions(userId),
+          data: {
+            ...data,
+            challengeId,
+            dailyActivityId: activityId,
+            activityDate: day,
+            userId,
+            platform: text(activity.platform),
+            pointsSnapshot: typeof activity.points === 'number' ? activity.points : 0,
+          },
+        });
+      }
     } catch (error) {
-      if (isAbsent(error)) return failure('not_found');
+      if (isConflict(error)) return failure('conflict');
       throw error;
     }
-    if (activity.active !== true) return failure('not_published');
-    const date = brasiliaDate(ctx.now);
-    const limit = typeof activity.dailyLimit === 'number' ? activity.dailyLimit : 0;
-    const existing = await ctx.tables.listRows({
-      databaseId: ctx.databaseId, tableId: 'challenge_submissions',
-      queries: [
-        Query.equal('dailyActivityId', activityId), Query.equal('userId', ctx.actor.userId),
-        Query.equal('activityDate', date), Query.notEqual('status', 'rejected'), Query.limit(100),
-      ], transactionId: tx.transactionId,
+    await recordSubmissionHistory(ctx, tx, {
+      submissionId,
+      userId,
+      revision,
+      previousStatus: target ? 'revision_requested' : null,
+      nextStatus: 'pending',
+      payload: { url: canonical, fileId, dailyActivityId: activityId, source: DAILY_UPLOAD_SOURCE },
     });
-    if (limit > 0 && existing.total >= limit) return failure('limit_reached');
-    const fingerprintBase = digest(`daily:${activityId}`, ctx.actor.userId, canonical ?? `file:${fileId}`);
-    const rejected = await ctx.tables.listRows({
-      databaseId: ctx.databaseId, tableId: 'challenge_submissions',
-      queries: [Query.equal('dailyActivityId', activityId), Query.equal('userId', ctx.actor.userId),
-        Query.equal('activityDate', date), Query.equal('status', 'rejected'), Query.limit(100)],
-      transactionId: tx.transactionId,
+    await recordOutbox(ctx, tx, {
+      eventKey: `submission.created:${submissionId}:r${revision}`,
+      type: 'submission.created',
+      aggregateId: submissionId,
+      payload: { userId, challengeId, submissionId },
     });
-    const retry = rejected.rows.filter((row) => row.contentFingerprint === fingerprintBase).length;
-    const fingerprint = retry ? digest(fingerprintBase, `retry:${retry}`) : fingerprintBase;
-    const submissionId = rowId('sub', `daily:${activityId}`, ctx.actor.userId, fingerprint);
-    if (existing.rows.some((row) => row.$id === submissionId))
-      return done({ submissionId, challengeId: `daily:${activityId}`, revision: 1, created: false, status: 'pending' });
-    const data = {
-      challengeId: `daily:${activityId}`, dailyActivityId: activityId, activityDate: date,
-      participantId: '', userId: ctx.actor.userId, platform: text(activity.platform),
-      canonicalUrl: canonical ?? '', contentFingerprint: fingerprint, fileId,
-      pointsSnapshot: typeof activity.points === 'number' ? activity.points : 0,
-      status: 'pending', revision: 1, submittedAt: ctx.now.toISOString(), moderationReason: '',
-    };
-    await createTableRow(ctx.tables, {
-      databaseId: ctx.databaseId, tableId: 'challenge_submissions', rowId: submissionId,
-      data, permissions: ownerReadPermissions(ctx.actor.userId), transactionId: tx.transactionId,
+    return done({
+      submissionId,
+      challengeId,
+      revision,
+      created: !target,
+      status: 'pending',
+      fileUsed: true,
     });
-    await recordSubmissionHistory(ctx, tx, { submissionId, userId: ctx.actor.userId, revision: 1,
-      previousStatus: null, nextStatus: 'pending', payload: { url: canonical ?? '', fileId, dailyActivityId: activityId } });
-    await recordOutbox(ctx, tx, { eventKey: `submission.created:${submissionId}:r1`, type: 'submission.created',
-      aggregateId: submissionId, payload: { userId: ctx.actor.userId, challengeId: `daily:${activityId}`, submissionId } });
-    return done({ submissionId, challengeId: `daily:${activityId}`, revision: 1, created: true, status: 'pending' });
-  }, { conflict: 'duplicate_content' });
+  });
 }
 
 function text(value: unknown): string {

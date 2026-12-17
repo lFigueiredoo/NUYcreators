@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 /** Somente QA local; não modifica as fixtures de outras suítes. */
 export function addApprovalFixtures(dataset) {
   dataset.tables.platform_settings ??= [];
+  dataset.tables.outbox_events ??= [];
   for (const profile of dataset.tables.profiles) profile.userId ??= profile.$id;
   for (const userId of ['viewer-nova', 'viewer-pendente']) {
     const user = dataset.users.find((entry) => entry.id === userId);

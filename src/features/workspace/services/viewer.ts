@@ -2,8 +2,13 @@ import 'server-only';
 import { cache } from 'react';
 import { Query } from 'node-appwrite';
 import { cookies } from 'next/headers';
+import { redirect } from 'next/navigation';
 import { SESSION_COOKIE } from '@/lib/appwrite/server';
 import { requireSession } from '@/lib/security/authorization';
+import {
+  currentAccountApproval,
+  type CreatorApprovalState,
+} from '@/features/accounts/services/creator';
 import {
   first,
   flag,
@@ -60,7 +65,7 @@ export type Viewer = {
   socials: Loaded<SocialAccount>;
 };
 
-export type WorkspaceSession = { secret: string; viewer: Viewer };
+export type WorkspaceSession = { secret: string; viewer: Viewer; approval: CreatorApprovalState };
 
 function mapProfile(document: Document): ViewerProfile {
   return {
@@ -100,6 +105,8 @@ function firstWord(value: string) {
 export const workspaceSession = cache(async (): Promise<WorkspaceSession> => {
   const user = await requireSession();
   const secret = (await cookies()).get(SESSION_COOKIE)!.value;
+  const approval = await currentAccountApproval(secret, user.$id);
+  if (approval === 'removed') redirect('/aguardando-aprovacao');
   const [profile, socials] = await Promise.all([
     getSessionDocument(secret, SCOPE, 'profiles', user.$id, mapProfile),
     listSession(secret, SCOPE, 'social_accounts', mapSocial, {
@@ -110,6 +117,7 @@ export const workspaceSession = cache(async (): Promise<WorkspaceSession> => {
   const displayName = loadedProfile?.name || user.name || '';
   return {
     secret,
+    approval,
     viewer: {
       id: user.$id,
       displayName,

@@ -407,7 +407,8 @@ export function buildDataset(now = new Date()) {
         hashtags: '#NUVerao #NUYCriadores',
         mentions: '@nuycreators',
         status: 'published',
-        campaignId: 'campaign-primavera',
+        // Desafio da campanha atual: o ranking do desafio é o desta campanha.
+        campaignId: 'campanha-atual',
         version: 1,
       },
       {
@@ -492,7 +493,7 @@ export function buildDataset(now = new Date()) {
         hashtags: '#NUYInverno',
         mentions: null,
         status: 'published',
-        campaignId: null,
+        campaignId: 'campanha-anterior',
         version: 1,
       },
       {
@@ -847,6 +848,25 @@ export function buildDataset(now = new Date()) {
       },
     ],
 
+    campaigns: [
+      {
+        $id: 'campanha-atual',
+        $permissions: publicRead(),
+        name: 'Rotina NUY',
+        status: 'published',
+        startsAt: at(-30, 0),
+        endsAt: at(30, 0),
+      },
+      {
+        $id: 'campanha-anterior',
+        $permissions: publicRead(),
+        name: 'Rotina anterior',
+        status: 'published',
+        startsAt: at(-60, 0),
+        endsAt: at(-31, 0),
+      },
+    ],
+
     ranking_entries: [
       {
         $id: `rank-${periodKey}-01`,
@@ -946,7 +966,27 @@ export function buildDataset(now = new Date()) {
         earnedPoints: 3900,
         lastEarnedAt: at(-40, 10),
       },
-    ],
+    ]
+      // Linhas do ranking geral do mês: sem campanha, como a projeção grava.
+      .map((entry) => ({ ...entry, campaignId: null }))
+      .concat(
+        // Ranking do desafio: a linha da campanha, com a chave `campaign:<id>`.
+        // Soma só os desafios daquela campanha — e não entra no mês por esta tabela.
+        /** @type {Array<[string, string, number, string]>} */ ([
+          ['campanha-atual', 'creator-03', 900, at(-1, 9)],
+          ['campanha-atual', ana, 300, at(-4, 10)],
+          ['campanha-atual', 'creator-07', 120, at(-11, 10)],
+          ['campanha-anterior', 'creator-01', 3900, at(-40, 10)],
+        ]).map(([campaignId, userId, earnedPoints, lastEarnedAt]) => ({
+          $id: `rank-${campaignId}-${userId}`,
+          $permissions: publicRead(),
+          periodKey: `campaign:${campaignId}`,
+          userId,
+          campaignId,
+          earnedPoints,
+          lastEarnedAt,
+        })),
+      ),
 
     public_creator_profiles: [
       {
@@ -994,7 +1034,20 @@ export function buildDataset(now = new Date()) {
         bio: 'Beleza natural',
         approvedSocialUrls: [],
       },
-      // creator-06 e creator-09 não publicaram perfil: a lista mostra "Creator NUY".
+      ...[
+        ['creator-06', 'Vera Luz'],
+        ['creator-07', 'Nina Maia'],
+        ['creator-09', 'Rita Castro'],
+        ['creator-zero', 'Carla Nunes'],
+      ].map(([userId, displayName]) => ({
+        $id: `pub-${userId}`,
+        $permissions: publicRead(),
+        userId,
+        displayName,
+        publicAvatarId: null,
+        bio: '',
+        approvedSocialUrls: [],
+      })),
       {
         $id: 'pub-08',
         $permissions: publicRead(),

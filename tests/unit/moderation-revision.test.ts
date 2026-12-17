@@ -45,6 +45,7 @@ function memoryTables(seed: Record<string, Row[]>) {
       return {};
     },
     getRow: async ({ tableId, rowId: id, transactionId }: Params) => {
+      if (id.length > 36) throw Object.assign(new Error('invalid row id'), { code: 400 });
       const row = table(tableId, transactionId).get(id);
       if (!row) throw Object.assign(new Error('not found'), { code: 404 });
       return row;
@@ -165,4 +166,41 @@ describe('moderação de revisões sucessivas', () => {
     ]);
     expect(db.rows('submission_history')).toHaveLength(4);
   });
+});
+
+it('modera um envio diário sem tentar ler o ID sintético na tabela de desafios', async () => {
+  const activityId = rowId('daily', 'stories');
+  const submissionId = rowId('sub', 'a daily story');
+  const db = memoryTables({
+    daily_activities: [{ $id: activityId, name: 'Stories', points: 1 }],
+    challenge_submissions: [
+      {
+        $id: submissionId,
+        challengeId: `daily:${activityId}`,
+        dailyActivityId: activityId,
+        userId: 'creator-1',
+        revision: 1,
+        status: 'pending',
+      },
+    ],
+  });
+  const admin: CoreContext = {
+    tables: db.api,
+    databaseId: 'nuy-creators',
+    actor: { userId: 'staff', roles: ['moderator'] },
+    now: new Date('2026-11-06T12:00:00.000Z'),
+    correlationId: 'daily-moderation',
+  };
+  expect(
+    await moderateSubmission(admin, {
+      submissionId,
+      decision: 'request_revision',
+      reason: 'Inclua um print legível.',
+      expectedRevision: 1,
+    }),
+  ).toMatchObject({
+    ok: true,
+    value: { status: 'revision_requested' },
+  });
+  expect(db.rows('challenge_submissions')).toMatchObject([{ status: 'revision_requested' }]);
 });

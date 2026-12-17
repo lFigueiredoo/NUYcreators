@@ -2,6 +2,7 @@ import { Suspense } from 'react';
 import { ContentsScreen } from '@/features/workspace/components/contents-screen';
 import { LoadingBlock } from '@/features/workspace/components/ui/state';
 import { submissionTabs, type SubmissionTab } from '@/features/workspace/domain/status';
+import { dailySubmissionEnabled } from '@/features/workspace/services/challenges';
 import { loadContents } from '@/features/workspace/services/content';
 import { workspaceSession } from '@/features/workspace/services/viewer';
 
@@ -30,5 +31,11 @@ export default async function ContentsPage({
 async function ContentsBody({ tab }: { tab: SubmissionTab }) {
   const { secret, viewer } = await workspaceSession();
   const contents = await loadContents(secret, viewer.id);
-  return <ContentsScreen entries={contents.state === 'ok' ? contents.items : null} tab={tab} />;
+  return (
+    <ContentsScreen
+      entries={contents.state === 'ok' ? contents.items : null}
+      tab={tab}
+      dailySubmissionsEnabled={dailySubmissionEnabled()}
+    />
+  );
 }

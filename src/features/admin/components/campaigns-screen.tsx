@@ -6,18 +6,11 @@ import type { CatalogCampaign } from '@/features/workspace/core';
 import type { AdminOutcome } from '../services/console';
 import appStyles from '@/features/workspace/styles/app.module.css';
 import styles from '../styles/admin.module.css';
+import organization from '../styles/catalog-organization.module.css';
 import { CampaignForm, CatalogArchiveForm, type CampaignFormValues } from './admin-forms';
 import { stampIn } from './format';
 import { Outcome, StatusPill, Table } from './shared';
 
-/**
- * Campanhas.
- *
- * O schema tem a tabela e nada mais: não existe regra publicada sobre o que uma
- * campanha FAZ — se dá bônus, se agrupa desafios, se muda pontos. Então esta tela
- * grava o que a operação informar e diz, na cara, que a semântica ainda não existe.
- * Inventar "bônus de campanha" aqui seria inventar regra de negócio.
- */
 export function CampaignsScreen({
   campaigns,
   editing,
@@ -32,80 +25,93 @@ export function CampaignsScreen({
       <ScreenHeader
         kicker="Administração"
         title="Campanhas"
-        intro="Agrupamento de desafios com período. Serve para organizar o catálogo e ler os relatórios por campanha."
+        intro="Organize os desafios por campanha e acompanhe seus períodos."
       />
 
-      <div className={styles.warn}>
-        <p className={styles.warnText}>
-          Campanha hoje é cadastro, não regra: nada no sistema dá pontos, desconto ou bônus por
-          estar dentro de uma campanha. Se a regra de negócio for definida, ela entra no núcleo
-          antes de qualquer tela prometer o efeito.
-        </p>
-      </div>
-
       <Outcome result={campaigns} what="a lista de campanhas">
-        {(value) =>
-          value.items.length === 0 ? (
-            <EmptyState
-              title="Nenhuma campanha cadastrada"
-              text="Desafio pode existir sem campanha. Crie uma quando houver um agrupamento com nome e período para a equipe acompanhar."
-            />
-          ) : (
-            <Table
-              caption="Campanhas cadastradas"
-              head={
-                <>
-                  <th>Campanha</th>
-                  <th>Estado</th>
-                  <th>Período</th>
-                  <th className={styles.tableNum}>Desafios</th>
-                  <th />
-                </>
-              }
-            >
-              {value.items.map((campaign) => (
-                <tr key={campaign.campaignId}>
-                  <td className={styles.tableWide}>
-                    {campaign.name}
-                    {campaign.description ? (
-                      <span className={styles.tableMuted}> · {campaign.description}</span>
-                    ) : null}
-                  </td>
-                  <td>
-                    <StatusPill status={campaign.status} />
-                  </td>
-                  <td className={styles.tableNowrap}>
-                    {stampIn(campaign.startsAt)}
-                    <br />
-                    <span className={styles.tableMuted}>até {stampIn(campaign.endsAt)}</span>
-                  </td>
-                  <td className={styles.tableNum}>{campaign.challenges}</td>
-                  <td className={styles.tableActions}>
-                    <Link
-                      href={`/admin/campanhas?editar=${campaign.campaignId}`}
-                      className={styles.tableLink}
-                    >
-                      Editar
-                    </Link>
-                    <CatalogArchiveForm
-                      kind="campaign"
-                      id={campaign.campaignId}
-                      compact
-                    />
-                  </td>
-                </tr>
-              ))}
-            </Table>
-          )
-        }
+        {({ items }) => (
+          <div className={organization.campaignColumns}>
+            <section className={organization.catalogTable} aria-labelledby="campaign-list-title">
+              <div className={organization.listHeader}>
+                <h2 id="campaign-list-title">Campanhas cadastradas</h2>
+                {items.length > 0 ? (
+                  <span className={organization.listCount}>
+                    {items.length} {items.length === 1 ? 'campanha exibida' : 'campanhas exibidas'}
+                  </span>
+                ) : null}
+              </div>
+              {items.length === 0 ? (
+                <EmptyState
+                  title="Nenhuma campanha cadastrada"
+                  text="Crie uma campanha para agrupar desafios e acompanhar o período."
+                />
+              ) : (
+                <Table
+                  caption="Campanhas cadastradas"
+                  head={
+                    <>
+                      <th scope="col">Campanha</th>
+                      <th scope="col">Estado</th>
+                      <th scope="col" className={organization.number}>
+                        Desafios
+                      </th>
+                      <th scope="col" className={organization.action}>
+                        Ações
+                      </th>
+                    </>
+                  }
+                >
+                  {items.map((campaign) => {
+                    const selected = campaign.campaignId === editing;
+                    return (
+                      <tr
+                        key={campaign.campaignId}
+                        className={selected ? organization.selectedRow : undefined}
+                      >
+                        <td className={organization.item}>
+                          <strong>{campaign.name}</strong>
+                          {campaign.description ? (
+                            <small className={organization.itemDetail}>
+                              {campaign.description}
+                            </small>
+                          ) : null}
+                          <span className={`${organization.itemDetail} ${organization.period}`}>
+                            {stampIn(campaign.startsAt)} até {stampIn(campaign.endsAt)}
+                          </span>
+                        </td>
+                        <td>
+                          <StatusPill status={campaign.status} />
+                        </td>
+                        <td className={organization.number}>{campaign.challenges}</td>
+                        <td className={organization.action}>
+                          <div className={organization.campaignActions}>
+                            <Link
+                              href={`/admin/campanhas?editar=${campaign.campaignId}`}
+                              className={organization.actionButton}
+                              aria-current={selected ? 'true' : undefined}
+                            >
+                              Editar
+                            </Link>
+                            <CatalogArchiveForm kind="campaign" id={campaign.campaignId} compact />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </Table>
+              )}
+              <p className={organization.listNote}>
+                A campanha agrupa desafios para a equipe. A pontuação segue as regras de cada
+                desafio.
+                {items.length > 0 ? (
+                  <> A contagem é feita sobre a lista dos 100 desafios mais recentes do catálogo.</>
+                ) : null}
+              </p>
+            </section>
+            <CampaignEditor campaigns={items} editing={editing} timeZone={timeZone} />
+          </div>
+        )}
       </Outcome>
-
-      <CampaignEditor campaigns={campaigns} editing={editing} timeZone={timeZone} />
-
-      <p className={styles.counter}>
-        A contagem de desafios por campanha é feita sobre os 100 desafios mais recentes do catálogo
-        — é a mesma lista que a tela de desafios mostra.
-      </p>
     </div>
   );
 }
@@ -116,18 +122,17 @@ function CampaignEditor({
   editing,
   timeZone,
 }: {
-  campaigns: AdminOutcome<{ items: CatalogCampaign[] }>;
+  campaigns: CatalogCampaign[];
   editing: string;
   timeZone: string;
 }) {
-  if (!campaigns.ok) return null;
   const current = editing
-    ? (campaigns.value.items.find((campaign) => campaign.campaignId === editing) ?? null)
+    ? (campaigns.find((campaign) => campaign.campaignId === editing) ?? null)
     : null;
 
   if (editing && !current)
     return (
-      <Block title="Editar campanha">
+      <Block title="Editar campanha" className={organization.campaignEditor}>
         <p className={styles.formHint}>
           A campanha <code>{editing}</code> não está na lista carregada — ela pode ter sido
           removida, ou estar fora dos 100 registros mais recentes.
@@ -150,21 +155,20 @@ function CampaignEditor({
     : undefined;
 
   return (
-    <Block title={current ? 'Editar campanha' : 'Nova campanha'}>
+    <Block
+      title={current ? 'Editar campanha' : 'Nova campanha'}
+      className={organization.campaignEditor}
+    >
       {current ? (
         <div className={styles.editorIntro}>
           <strong>{current.name}</strong>
           <span>
-            Atualize os dados da campanha. Os desafios e o histórico de pontos permanecem
-            vinculados a ela.
+            Atualize os dados da campanha. Os desafios e o histórico de pontos permanecem vinculados
+            a ela.
           </span>
         </div>
-      ) : (
-        <p className={styles.editorIntro}>
-          Crie um agrupamento claro para organizar desafios, períodos e resultados da equipe.
-        </p>
-      )}
-      <CampaignForm values={values} />
+      ) : null}
+      <CampaignForm key={current?.campaignId ?? 'new'} values={values} />
       {current ? (
         <Link href="/admin/campanhas" className={styles.tableLink}>
           Cancelar edição

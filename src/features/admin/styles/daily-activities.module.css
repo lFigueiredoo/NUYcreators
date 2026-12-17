@@ -1,0 +1,163 @@
+.overview {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  padding: 10px 6px;
+  margin: 0;
+  border: 1px solid var(--adm-line);
+  border-radius: var(--adm-radius);
+  background: var(--app-surface);
+  color: var(--app-navy-soft);
+  list-style: none;
+}
+.overview li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: center;
+  gap: 4px 7px;
+  padding: 3px 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.overview li + li {
+  border-left: 1px solid var(--adm-line);
+}
+.overview strong {
+  color: var(--app-navy);
+  font-size: 1.16rem;
+  font-variant-numeric: tabular-nums;
+}
+.list {
+  --activity-columns: minmax(170px, 2fr) minmax(110px, 0.85fr) minmax(70px, 0.65fr)
+    minmax(85px, 0.75fr) minmax(100px, 0.8fr) 75px;
+  overflow: hidden;
+  border: 1px solid var(--adm-line);
+  border-radius: 14px;
+  background: var(--app-warm);
+}
+.columns,
+.summary {
+  display: grid;
+  grid-template-columns: var(--activity-columns);
+  align-items: center;
+  gap: 10px 16px;
+  padding: 11px 16px;
+}
+.columns {
+  min-height: 38px;
+  border-bottom: 1px solid var(--adm-line);
+  background: var(--app-surface-soft);
+  color: var(--app-navy-soft);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.item + .item {
+  border-top: 1px solid var(--adm-line);
+}
+.item:nth-of-type(even) {
+  background: var(--app-surface-soft);
+}
+.summary {
+  min-height: 54px;
+  color: var(--app-navy);
+  list-style: none;
+  cursor: pointer;
+}
+.summary::-webkit-details-marker {
+  display: none;
+}
+.summary:focus-visible {
+  outline-offset: -3px;
+}
+.summary .title > strong,
+.platform {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.platform,
+.limit {
+  color: var(--app-navy-soft);
+  font-size: 0.8rem;
+}
+.summary .state {
+  justify-self: start;
+}
+.summary .points {
+  min-width: 0;
+}
+.columns > :nth-child(4),
+.columns > :nth-child(5),
+.limit {
+  text-align: right;
+}
+.limit {
+  font-variant-numeric: tabular-nums;
+}
+.perDay {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+  white-space: nowrap;
+}
+.edit {
+  justify-self: end;
+  border: 1px solid var(--app-line-strong);
+  border-radius: 8px;
+  padding: 6px 9px;
+  background: var(--app-surface);
+  color: var(--app-navy);
+  font-size: 0.8rem;
+  font-weight: 750;
+}
+.edit > :last-child,
+.item[open] .edit > :first-child {
+  display: none;
+}
+.item[open] .edit > :last-child {
+  display: inline;
+}
+.createSection {
+  scroll-margin-top: 92px;
+}
+@media (max-width: 1120px) {
+  .columns {
+    display: none;
+  }
+  .summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-areas:
+      'title title edit'
+      'platform state points'
+      'limit limit limit';
+    gap: 8px 12px;
+    padding: 10px 12px;
+  }
+  .title {
+    grid-area: title;
+  }
+  .platform {
+    grid-area: platform;
+  }
+  .state {
+    grid-area: state;
+  }
+  .points {
+    grid-area: points;
+  }
+  .limit {
+    grid-area: limit;
+    text-align: left;
+  }
+  .edit {
+    grid-area: edit;
+  }
+  .perDay {
+    position: static;
+    width: auto;
+    height: auto;
+    clip-path: none;
+    overflow: visible;
+  }
+}

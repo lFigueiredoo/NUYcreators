@@ -1,4 +1,5 @@
 import { Suspense } from 'react';
+import { RankingLive } from '@/features/workspace/components/ranking-live';
 import { RankingScreen } from '@/features/workspace/components/ranking-screen';
 import { LoadingBlock } from '@/features/workspace/components/ui/state';
 import { loadRanking } from '@/features/workspace/services/ranking';
@@ -28,5 +29,10 @@ async function RankingBody({
   const raw = (await searchParams).campanha;
   const campaignId = (Array.isArray(raw) ? raw[0] : raw)?.trim() || null;
   const ranking = await loadRanking(secret, viewer.id, campaignId);
-  return <RankingScreen ranking={ranking} />;
+  return (
+    <>
+      <RankingLive />
+      <RankingScreen ranking={ranking} />
+    </>
+  );
 }

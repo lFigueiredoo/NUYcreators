@@ -147,12 +147,12 @@ export const submissionTabs = [
   { id: 'rejected', label: 'Rejeitados' },
 ] as const;
 
-/** Abas de desafios — participação, não status de catálogo. */
+/** Abas de desafios da criadora, incluindo o histórico de participação. */
 export const challengeTabs = [
   { id: 'available', label: 'Disponíveis' },
   { id: 'joined', label: 'Participando' },
   { id: 'in_review', label: 'Em análise' },
-  { id: 'done', label: 'Concluídos' },
+  { id: 'done', label: 'Histórico' },
 ] as const;
 
 export type SubmissionTab = (typeof submissionTabs)[number]['id'];
@@ -164,20 +164,22 @@ export function matchesSubmissionTab(status: string, tab: SubmissionTab) {
 }
 
 /**
- * Em qual aba de Desafios a participação aparece. A aba vem do que existe:
- * participação e submissão são lidas, nunca presumidas.
- *
- * `rejected` fecha o ciclo — reabrir rejeição exige comando administrativo
- * explícito (docs/flows.md), então não fica pendurado em "Participando".
+ * Uma participação encerrada vai para o histórico. Se houver envio pendente,
+ * a avaliação pode continuar depois do fim do desafio.
  */
 export function challengeBucket(value: {
   participation: { status: string } | null;
   submission: { status: string } | null;
+  ended: boolean;
 }): ChallengeTab {
   const submitted = value.submission?.status ?? null;
-  if (submitted === 'approved' || value.participation?.status === 'approved') return 'done';
   if (submitted === 'pending') return 'in_review';
-  if (submitted === 'rejected') return 'done';
-  if (value.participation || submitted) return 'joined';
+  if (
+    submitted === 'approved' ||
+    submitted === 'rejected' ||
+    value.participation?.status === 'approved'
+  )
+    return 'done';
+  if (value.participation || submitted) return value.ended ? 'done' : 'joined';
   return 'available';
 }

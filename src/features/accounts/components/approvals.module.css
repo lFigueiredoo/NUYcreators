@@ -6,10 +6,22 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+.page .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
   padding: 6px;
   border: 1px solid var(--app-line);
   border-radius: 14px;
   background: var(--app-surface);
+}
+.page .count {
+  margin: 0 10px;
+  color: var(--app-navy-soft);
+  font-size: 0.8rem;
 }
 .page .tab,
 .page .tabActive {
@@ -32,7 +44,7 @@
 }
 .page .applications {
   display: grid;
-  gap: 20px;
+  gap: 16px;
 }
 .page .application {
   overflow: hidden;
@@ -43,28 +55,71 @@
 }
 .page .applicationHead {
   display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
-  padding: 22px 24px;
+  align-items: center;
+  gap: 10px 16px;
+  min-height: 70px;
+  padding: 14px 20px;
+  list-style: none;
+  cursor: pointer;
+}
+.page .applicationHead::-webkit-details-marker {
+  display: none;
+}
+.page .applicationHead:focus-visible {
+  outline-offset: -3px;
+}
+.page .disclosure[open] > .applicationHead {
   border-bottom: 1px solid var(--app-line);
+  background: color-mix(in srgb, var(--app-surface-soft) 60%, var(--app-surface));
 }
 .page .identity {
+  display: grid;
+  flex: 1 1 180px;
+  gap: 3px;
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.page .identity h2 {
-  margin: 0 0 7px;
-  font-size: 1.3rem;
+.page .identity strong {
+  color: var(--app-navy);
+  font-size: 1.16rem;
 }
-.page .identity p {
-  margin: 3px 0;
+.page .identity > span,
+.page .requested {
   color: var(--app-navy-soft);
-  font-size: 0.9rem;
+  font-size: 0.8rem;
 }
-.page .identity .requested {
-  font-size: 0.78rem;
+.page .requested {
+  overflow-wrap: anywhere;
+}
+.page .profileStatus,
+.page .disclosureLabel {
+  border-radius: 8px;
+  padding: 6px 10px;
+  font-size: 0.79rem;
+  font-weight: 700;
+}
+.page .profileStatus {
+  border-radius: 999px;
+  color: var(--app-navy-soft);
+  background: var(--app-surface-soft);
+}
+.page .profileStatus[data-complete='true'] {
+  color: var(--adm-ok);
+}
+.page .disclosureLabel {
+  min-width: 80px;
+  border: 1px solid var(--app-line-strong);
+  background: var(--app-surface);
+  color: var(--app-navy);
+  text-align: center;
+}
+.page .disclosureLabel > :last-child,
+.page .disclosure[open] .disclosureLabel > :first-child {
+  display: none;
+}
+.page .disclosure[open] .disclosureLabel > :last-child {
+  display: inline;
 }
 .page .status {
   display: inline-flex;
@@ -96,12 +151,12 @@
 }
 .page .details {
   min-width: 0;
-  padding: 24px;
+  padding: 18px 20px;
 }
 .page .profile {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 18px 24px;
+  gap: 12px 16px;
   margin: 0;
 }
 .page .profile dt {
@@ -116,7 +171,9 @@
   overflow-wrap: anywhere;
 }
 .page .socials {
-  margin-top: 26px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--app-line);
 }
 .page .socials h3,
 .page .reason h3,
@@ -162,20 +219,22 @@
   line-height: 1.55;
 }
 .page .review {
-  padding: 24px;
+  padding: 18px 20px;
   border-left: 1px solid var(--app-line);
   background: var(--app-surface-soft);
 }
 .page .reviewForm {
   display: grid;
-  gap: 15px;
-  margin-top: 20px;
+  gap: 10px;
+  margin-top: 12px;
 }
 .page .decisions {
   display: grid;
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 152px), 1fr));
+  gap: 6px 10px;
   padding: 0;
   margin: 0;
+  min-width: 0;
   border: 0;
 }
 .page .decisions legend,
@@ -190,10 +249,18 @@
   align-items: center;
   gap: 8px;
   min-height: 44px;
+  padding: 4px 8px;
+  border: 1px solid var(--app-line);
+  border-radius: 8px;
+  background: var(--app-surface);
   font-size: 0.9rem;
   cursor: pointer;
 }
+.page .decisionOption > svg {
+  display: none;
+}
 .page .decisionOption input {
+  flex-shrink: 0;
   width: 18px;
   height: 18px;
   margin: 0 4px 0 0;
@@ -248,15 +315,7 @@
 }
 .page .pagination {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.page .pagination p {
-  margin: 0;
-  color: var(--app-navy-soft);
-  font-size: 0.83rem;
+  justify-content: flex-end;
 }
 .page .success {
   display: flex;
@@ -284,6 +343,11 @@
   .page .review {
     border-left: 0;
     border-top: 1px solid var(--app-line);
+  }
+}
+@media (max-width: 760px) {
+  .page .identity {
+    flex-basis: 100%;
   }
 }
 @media (max-width: 520px) {

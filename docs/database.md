@@ -33,7 +33,7 @@ Persistência (Sprint 6): o NUY Creators roda em **TablesDB**. `collection`→ta
 | Collection              | Finalidade                                                                                                                    |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
 | point_accounts          | userId único, availableBalance, qualifyingPoints, levelId, version, lastTransactionId; snapshot privado derivado do ledger    |
-| ranking_entries         | periodKey+userId único, earnedPoints, lastEarnedAt; projeção pública sanitizada                                               |
+| ranking_entries         | periodKey+userId e campaignId+userId únicos, earnedPoints, lastEarnedAt; projeção pública (mês e campanha)                    |
 | submission_history      | submissionId, revision, previousStatus, nextStatus, actorId, reason, payloadSnapshotJson, occurredAt; append-only             |
 | redemption_history      | redemptionId, previousStatus, nextStatus, actorId, reason, occurredAt; append-only                                            |
 | operation_keys          | actorId+operation+key único, requestHash, resultId, status; resultado idempotente e detecção de reutilização incompatível     |
@@ -88,6 +88,11 @@ Storage: `brand-assets` público e escrito apenas pela equipe; `submission-media
 - qualifyingPoints é derivado dos créditos elegíveis e reversões; gasto em recompensa não rebaixa nível.
 - rankingDelta explícito evita que estornos de compra ou ajustes não elegíveis inflem ranking.
 - Ranking geral soma rankingDelta elegível; mensal usa período em timezone configurado, inicialmente proposto America/Sao_Paulo.
+- `ranking_entries` guarda dois escopos, nunca misturados na mesma linha:
+  - **mês**: `periodKey = 'AAAA-MM'`, `campaignId = null`. Soma TODO crédito elegível do mês — atividade diária e desafio, com ou sem campanha (Regulamento §4.1 e §5: o Top 5 premia o mês inteiro; o desafio de campanha é ponto extra, não um placar à parte).
+  - **campanha**: `periodKey = 'campaign:<id>'`, `campaignId = <id>`. Soma só os créditos dos desafios daquela campanha.
+  - Um crédito de campanha entra nos DOIS escopos (`creditPoints`, na transação do crédito); a reconstrução do mês (`rebuildRanking({ period })`) refaz só o escopo mensal e a completa reconcilia também as campanhas. Atividade diária não tem campanha e só entra no mês.
+  - Uma linha de campanha gravada no formato antigo (chave do mês + `campaignId`) é total de campanha, não do mês: a leitura do mês filtra `campaignId` vazio.
 - Revogação de crédito deve corrigir o período original por referência, sem manipular mês corrente. A política de revogação após gasto precisa ser definida; até lá, bloquear ajuste que produza saldo negativo.
 - Empate: maior earnedPoints, depois quem atingiu a pontuação primeiro, depois userId estável.
 

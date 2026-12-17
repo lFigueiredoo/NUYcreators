@@ -1,5 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CURRENT_TERMS_VERSION } from '../../src/features/legal/versions';
+import {
+  RESET_TOKEN_COOKIE,
+  RESET_TOKEN_PATH,
+  serializeActionToken,
+} from '../../src/features/auth/services/action-token';
 
 const mocks = vi.hoisted(() => ({
   approval: vi.fn(),
@@ -11,10 +16,13 @@ const mocks = vi.hoisted(() => ({
   roles: vi.fn(),
   operations: vi.fn(),
   createAuth: vi.fn(),
+  updateRecovery: vi.fn(),
+  cookieGet: vi.fn(),
+  cookieDelete: vi.fn(),
 }));
 vi.mock('next/headers', () => ({
   headers: async () => new Headers({ origin: 'https://nuy.test' }),
-  cookies: async () => ({ get: () => ({ value: 'test-session' }), set: vi.fn(), delete: vi.fn() }),
+  cookies: async () => ({ get: mocks.cookieGet, set: vi.fn(), delete: mocks.cookieDelete }),
 }));
 vi.mock('next/navigation', () => ({
   redirect: (route: string) => {
@@ -28,7 +36,7 @@ vi.mock('../../src/lib/appwrite/server', () => ({
   readOwnProfile: mocks.readProfile,
   SESSION_COOKIE: 'session',
   sessionClient: () => ({}),
-  createAccount: () => ({ create: mocks.createAuth }),
+  createAccount: () => ({ create: mocks.createAuth, updateRecovery: mocks.updateRecovery }),
   createSessionAccount: () => ({}),
 }));
 vi.mock('../../src/lib/appwrite/data', () => ({
@@ -60,7 +68,11 @@ vi.mock('node-appwrite', async (importOriginal) => ({
   },
 }));
 
-import { onboardingAction, signupAction } from '../../src/features/auth/services/actions';
+import {
+  onboardingAction,
+  resetAction,
+  signupAction,
+} from '../../src/features/auth/services/actions';
 
 function form() {
   const input = new FormData();
@@ -91,6 +103,8 @@ beforeEach(() => {
   mocks.approval.mockResolvedValue('pending_review');
   mocks.ensure.mockResolvedValue(true);
   mocks.save.mockResolvedValue(undefined);
+  mocks.cookieGet.mockReturnValue({ value: 'test-session' });
+  mocks.updateRecovery.mockReset().mockResolvedValue(undefined);
 });
 
 it('salva cadastro pendente no servidor e vai para espera sem depender da Function antiga', async () => {
@@ -138,4 +152,48 @@ it('não cria identidade Auth sem capacidade de registrar a solicitação privad
   const result = await signupAction({ message: '' }, input);
   expect(result.success).not.toBe(true);
   expect(mocks.createAuth).not.toHaveBeenCalled();
+});
+
+function recoveryForm() {
+  const token = serializeActionToken({ userId: 'trusted-user', secret: 'token-de-teste' });
+  mocks.cookieGet.mockImplementation((name: string) =>
+    name === RESET_TOKEN_COOKIE ? { value: token } : undefined,
+  );
+  const data = new FormData();
+  data.set('password', 'senha-nova-12345');
+  return data;
+}
+
+it.each([
+  ['password_recently_used', 'senhas recentes'],
+  ['password_personal_data', 'informações pessoais'],
+  ['password_pwned', 'vazamento de dados'],
+])('preserva o link de recuperação quando Appwrite retorna %s', async (type, feedback) => {
+  const data = recoveryForm();
+  mocks.updateRecovery.mockRejectedValueOnce({ code: 400, type });
+
+  await expect(resetAction({ message: '' }, data)).resolves.toEqual({
+    message: expect.stringContaining(feedback),
+  });
+  expect(mocks.cookieDelete).not.toHaveBeenCalled();
+
+  data.set('password', 'outra-senha-nova-12345');
+  await expect(resetAction({ message: '' }, data)).resolves.toMatchObject({ success: true });
+  expect(mocks.cookieDelete).toHaveBeenCalledWith({
+    name: RESET_TOKEN_COOKIE,
+    path: RESET_TOKEN_PATH,
+  });
+});
+
+it('descarta o token de recuperação invalidado pelo Appwrite e informa o motivo', async () => {
+  const data = recoveryForm();
+  mocks.updateRecovery.mockRejectedValueOnce({ code: 401, type: 'user_invalid_token' });
+
+  await expect(resetAction({ message: '' }, data)).resolves.toEqual({
+    message: 'Link inválido ou expirado. Solicite outro email.',
+  });
+  expect(mocks.cookieDelete).toHaveBeenCalledWith({
+    name: RESET_TOKEN_COOKIE,
+    path: RESET_TOKEN_PATH,
+  });
 });

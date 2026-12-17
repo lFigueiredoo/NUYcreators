@@ -30,7 +30,8 @@ export default async function ChallengeDetailPage({
 
 async function ChallengeDetailBody({ slug }: { slug: string }) {
   const { secret, viewer } = await workspaceSession();
-  const detail = await loadChallengeDetail(secret, viewer.id, slug);
+  const now = new Date();
+  const detail = await loadChallengeDetail(secret, viewer.id, slug, now);
   const challenge = detail.challenge.state === 'ok' ? detail.challenge.items[0] : null;
   const challengeId = challenge?.status === 'published' ? challenge.id : null;
   const comments = challengeId
@@ -40,7 +41,7 @@ async function ChallengeDetailBody({ slug }: { slug: string }) {
     <ChallengeDetailScreen
       detail={detail}
       slug={slug}
-      now={new Date()}
+      now={now}
       participationEnabled={participationEnabled()}
       comments={comments}
       viewerId={viewer.id}

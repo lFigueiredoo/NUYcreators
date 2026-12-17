@@ -107,6 +107,9 @@ export const tables: Table[] = [
     [
       ['userId', 'submittedAt'],
       ['status', 'submittedAt'],
+      // Cota diária: as três igualdades da consulta. `status` não cabe junto —
+      // 4 × varchar 255 = 1.020 passa do teto de 768 da plataforma (medido).
+      ['userId', 'dailyActivityId', 'activityDate'],
     ],
   ),
   table(
@@ -345,6 +348,9 @@ export function functionScopes(definition: FunctionDefinition): ProjectKeyScopes
     ProjectKeyScopes.RowsRead,
     ProjectKeyScopes.RowsWrite,
     ...(definition.readsTeams ? [ProjectKeyScopes.TeamsRead] : []),
+    ...(definition.id === 'process-outbox'
+      ? [ProjectKeyScopes.UsersRead, ProjectKeyScopes.MessagesRead, ProjectKeyScopes.MessagesWrite]
+      : []),
   ];
 }
 export const levelSeed = [

@@ -2,6 +2,7 @@ import 'server-only';
 import { Account, Client } from 'node-appwrite';
 import { cookies } from 'next/headers';
 import { getEnvironment } from '@/lib/env/server';
+import { CURRENT_TERMS_VERSION } from '@/features/legal/versions';
 import { databaseId, getTableRow, sessionTables } from '@/lib/appwrite/data';
 export const SESSION_COOKIE = 'nuy-session';
 export function createAccount(secret?: string) {
@@ -49,7 +50,11 @@ export function createSessionAccount() {
   );
 }
 export function registrationConfigured() {
-  return authConfigured() && getEnvironment().APPWRITE_REGISTRATION_ENABLED === 'true';
+  if (!authConfigured()) return false;
+  const env = getEnvironment();
+  return (
+    env.APPWRITE_REGISTRATION_ENABLED === 'true' && env.NUY_TERMS_VERSION === CURRENT_TERMS_VERSION
+  );
 }
 export function sessionClient(secret: string) {
   const env = getEnvironment();

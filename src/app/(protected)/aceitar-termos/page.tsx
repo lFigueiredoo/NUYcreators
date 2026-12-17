@@ -34,7 +34,8 @@ export default async function AcceptTerms({
   const secret = (await cookies()).get(SESSION_COOKIE)?.value;
   if (secret) {
     const approval = await currentAccountApproval(secret, user.$id);
-    if (approval === 'pending_review' || approval === 'rejected') redirect('/aguardando-aprovacao');
+    if (approval === 'pending_review' || approval === 'rejected' || approval === 'removed')
+      redirect('/aguardando-aprovacao');
   }
   const params = await searchParams;
   const destination = returnPath(params.returnTo ?? '', '/app');

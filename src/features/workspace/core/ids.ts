@@ -99,3 +99,8 @@ export function periodKey(now: Date, timeZone: string): string {
   const month = parts.find((part) => part.type === 'month')?.value ?? '01';
   return `${year}-${month}`;
 }
+
+/** Campanhas e meses ocupam espaços diferentes no índice único de ranking. */
+export function rankingPeriodKey(period: string, campaignId?: string | null): string {
+  return campaignId ? `campaign:${campaignId}` : period;
+}

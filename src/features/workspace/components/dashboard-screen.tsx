@@ -2,8 +2,10 @@ import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { ArrowRight, Coins, Gift, PenLine, Sparkles, Trophy } from 'lucide-react';
+import { challengeEnded } from '../domain/catalog';
 import { longDate, notStarted, plural, shortDate } from '../domain/format';
 import { formatPoints, transactionSign } from '../domain/points';
+import { rankingScopePhrase } from '../domain/ranking';
 import type { JourneyView } from '../services/journey';
 import { participationEnabled, type ChallengeView } from '../services/challenges';
 import type { Loaded } from '../services/read';
@@ -263,7 +265,7 @@ function SummaryStats({ journey, ranking }: { journey: JourneyView; ranking: Ran
           <>
             <p className={styles.statValue}>{ranking.own.position}º</p>
             <p className={styles.statHint}>
-              {formatPoints(ranking.own.earnedPoints)} pontos em {ranking.campaignName ?? 'nenhuma campanha'}.
+              {formatPoints(ranking.own.earnedPoints)} pontos {rankingScopePhrase(ranking)}.
             </p>
           </>
         ) : (
@@ -272,9 +274,7 @@ function SummaryStats({ journey, ranking }: { journey: JourneyView; ranking: Ran
             <p className={styles.statHint}>
               {ranking.entries.state === 'unavailable'
                 ? 'Ranking indisponível agora.'
-                : ranking.campaignName
-                  ? `Sem pontos em ${ranking.campaignName}.`
-                  : 'Nenhuma campanha publicada agora.'}
+                : `Sem pontos ${rankingScopePhrase(ranking)}.`}
             </p>
           </>
         )}
@@ -333,9 +333,34 @@ export function DashboardData({
   const items = challenges.state === 'ok' ? challenges.items : [];
   const available = items.filter((challenge) => challenge.bucket === 'available');
   const ongoing = items.filter(
-    (challenge) => challenge.bucket === 'joined' || challenge.bucket === 'in_review',
+    (challenge) =>
+      (challenge.bucket === 'joined' || challenge.bucket === 'in_review') &&
+      !challengeEnded(challenge, now),
   );
-  const done = items.filter((challenge) => challenge.bucket === 'done');
+  const joinedCount = ongoing.filter((challenge) => challenge.bucket === 'joined').length;
+  const reviewCount = items.filter((challenge) => challenge.bucket === 'in_review').length;
+  const historyCount = items.filter((challenge) => challenge.bucket === 'done').length;
+  const challengeActivity = [
+    {
+      count: joinedCount,
+      summary: plural(joinedCount, 'desafio em andamento', 'desafios em andamento'),
+      href: '/app/desafios?aba=joined',
+      label: 'Ver minhas participações',
+    },
+    {
+      count: reviewCount,
+      summary: plural(reviewCount, 'desafio em análise', 'desafios em análise'),
+      href: '/app/desafios?aba=in_review',
+      label: 'Acompanhar envios em análise',
+    },
+    {
+      count: historyCount,
+      summary: plural(historyCount, 'desafio no histórico', 'desafios no histórico'),
+      href: '/app/desafios?aba=done',
+      label: 'Ver meu histórico',
+    },
+  ].filter((item) => item.count > 0);
+  const nextActivity = challengeActivity[0];
   const rewards = catalog.rewards.state === 'ok' ? catalog.rewards.items.slice(0, 3) : [];
   const transactions =
     journey.transactions.state === 'ok' ? journey.transactions.items.slice(0, 5) : [];
@@ -372,7 +397,6 @@ export function DashboardData({
   // andamento vira cartão deitado com a capa real ao lado do texto; o resto
   // continua em linha.
   const [lead, ...others] = ongoing.slice(0, 4);
-  const history = ongoing.length + done.length;
 
   return (
     <>
@@ -419,20 +443,20 @@ export function DashboardData({
           <Card>
             <h3 className={styles.titleRow}>
               <Sparkles size={16} aria-hidden="true" />
-              {history > 0
-                ? 'Os desafios abertos já estão na sua jornada.'
+              {nextActivity
+                ? 'Nenhum novo desafio disponível agora.'
                 : 'Novos desafios estão a caminho.'}
             </h3>
             <p>
-              {history > 0
-                ? `Você tem ${plural(ongoing.length, 'desafio em andamento', 'desafios em andamento')} e ${plural(done.length, 'concluído', 'concluídos')}. Quando a equipe NUY publicar um desafio novo, ele aparece aqui com prazo, requisitos e Pontos NUY.`
+              {nextActivity
+                ? `Você tem ${challengeActivity.map((item) => item.summary).join(' · ')}. Novos desafios publicados pela equipe NUY aparecem aqui.`
                 : 'Quando a equipe NUY publicar um desafio, ele aparece aqui com prazo, requisitos e Pontos NUY.'}
             </p>
             <Link
-              href={history > 0 ? '/app/desafios?aba=joined' : '/app/desafios'}
+              href={nextActivity?.href ?? '/app/desafios'}
               className={styles.blockLink}
             >
-              {history > 0 ? 'Ver meus desafios em andamento' : 'Acompanhar desafios'}
+              {nextActivity?.label ?? 'Acompanhar desafios'}
             </Link>
           </Card>
         )}
@@ -616,12 +640,10 @@ export function DashboardData({
                 </div>
                 <p className={styles.statHint}>
                   {ranking.own?.position
-                    ? `${formatPoints(ranking.own.earnedPoints)} pontos ganhos em ${ranking.campaignName ?? 'nenhuma campanha'}.`
+                    ? `${formatPoints(ranking.own.earnedPoints)} pontos ganhos ${rankingScopePhrase(ranking)}.`
                     : ranking.entries.state === 'unavailable'
                       ? 'Ranking indisponível agora.'
-                      : ranking.campaignName
-                        ? `Sem pontos em ${ranking.campaignName}.`
-                        : 'Nenhuma campanha publicada agora.'}
+                      : `Sem pontos ${rankingScopePhrase(ranking)}.`}
                 </p>
               </div>
               {leaders.length > 0 ? (
@@ -645,8 +667,8 @@ export function DashboardData({
             </Card>
             {leaders.length > 0 ? (
               <p className={styles.footNote}>
-                Quem lidera {ranking.campaignName ?? 'a campanha'}. O nome exibido é o público — só ele
-                aparece aqui, nunca e-mail, telefone ou cidade.
+                Quem lidera o ranking {ranking.scope === 'month' ? 'do mês' : 'do desafio'}. O nome
+                exibido é o público — só ele aparece aqui, nunca e-mail, telefone ou cidade.
               </p>
             ) : null}
           </Block>

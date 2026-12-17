@@ -60,7 +60,7 @@ const questions = [
   {
     question: 'Como funciona o cadastro?',
     answer:
-      'Você cria sua conta, completa o perfil e envia o cadastro para análise. Após a aprovação, passa a ter acesso à área da comunidade, onde ficam os desafios e as oportunidades.',
+      'Crie sua conta, confirme o e-mail, complete o perfil e envie para análise. Se o cadastro for recusado, você pode consultar o motivo, corrigir os dados e reenviar. A equipe libera o painel após a aprovação.',
   },
   {
     question: 'Como funcionam os desafios?',

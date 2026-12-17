@@ -11,6 +11,15 @@ const serverOnly = fileURLToPath(new URL('./node_modules/server-only/empty.js', 
 const root = fileURLToPath(new URL('./src', import.meta.url));
 
 export default defineConfig({
-  resolve: { alias: { 'server-only': serverOnly, '@': root } },
+  resolve: {
+    alias: { 'server-only': serverOnly, '@': root },
+    /**
+     * O CI roda `npm ci` em cada Function, então `functions/*` ganha um
+     * `node-appwrite` próprio. Sem isto o código da Function importaria uma cópia
+     * do SDK diferente da do teste, e um `vi.spyOn(Users.prototype, …)` não
+     * alcançaria a classe em uso: a chamada sairia para a rede de verdade.
+     */
+    dedupe: ['node-appwrite'],
+  },
   test: { include: ['tests/unit/**/*.test.ts'] },
 });

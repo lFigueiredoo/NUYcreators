@@ -28,7 +28,13 @@ export function PublicFooter({
 
   return (
     <footer className={styles.footer}>
-      <Link href="/" aria-label="NUY Creators início" className={styles.lockup} {...step(0)}>
+      <Link
+        href="/"
+        prefetch={false}
+        aria-label="NUY Creators início"
+        className={styles.lockup}
+        {...step(0)}
+      >
         <Image
           src="/brand/nuy-creators-clean/logo/nuy-creators-logo.png"
           alt=""
@@ -41,11 +47,16 @@ export function PublicFooter({
 
       <nav aria-label="Rodapé" className={styles.footerNav} {...step(1)}>
         {landingFooterLinks.map(([label, href]) => (
-          <Link key={href} href={anchorFor(href, rootAnchors)} className={styles.navLink}>
+          <Link
+            key={href}
+            href={anchorFor(href, rootAnchors)}
+            prefetch={false}
+            className={styles.navLink}
+          >
             {label}
           </Link>
         ))}
-        <Link href={accountHref} className={styles.navLink}>
+        <Link href={accountHref} prefetch={false} className={styles.navLink}>
           {authenticated === true ? 'Meu painel' : authenticated === false ? 'Entrar' : 'Acessar'}
         </Link>
       </nav>

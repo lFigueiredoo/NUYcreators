@@ -1,5 +1,4 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
-import { periodKey, periodLabel } from '../../src/features/workspace/domain/ranking';
 import { startStack, type StackHandle } from '../support/stack.mjs';
 
 /**
@@ -155,15 +154,32 @@ test('saldo disponível e pontos de jornada são números diferentes', async ({ 
   await expect(page.getByRole('button', { name: 'Resgatar' })).toHaveCount(0);
 });
 
-test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ page }) => {
+test('ranking abre no geral do mês, mostra o do desafio e preserva a privacidade', async ({
+  page,
+}) => {
   await signIn(page, USERS.ana.email, USERS.ana.password);
   await openApp(page, '/app/ranking');
   const main = page.locator('main');
+  // Abre no ranking geral do mês — o que soma atividades diárias e desafios.
+  await expect(page.locator('h1')).toContainText('Ranking geral do mês');
   await expect(main).toContainText('Sua posição');
   await expect(main).toContainText('11º');
-  await expect(main).toContainText('300 pontos ganhos');
-  await expect(page.locator('h1')).toContainText('Ranking');
-  await expect(main).toContainText(periodLabel(periodKey(new Date())));
+  await expect(main).toContainText('300 pontos ganhos neste mês');
+  // O ciclo anterior não soma no atual.
+  await expect(main).not.toContainText('3.900');
+  await expect(main.getByRole('link', { name: 'Geral do mês' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
+  await expect(main.getByRole('link', { name: 'Desafio: Reels de verão NUY' })).toBeVisible();
+  const prizes = main.getByRole('region', { name: 'Premiação mensal do Top 5' });
+  await expect(prizes).toBeVisible();
+  await expect(prizes).toContainText('3 Kits Premium NUY');
+  await expect(prizes).toContainText('1 Produto NUY');
+  await expect(prizes.locator('a[href="/app/regulamento#premiacao"]')).toBeVisible();
+  await expect(main.getByRole('listitem').filter({ hasText: 'Carla Nunes' })).toContainText(
+    '0 pontos',
+  );
   // Empate divide posição (1, 2, 2, 4): duas linhas em 8º.
   await expect(main.locator('[class*="rankPosition"]', { hasText: '8º' })).toHaveCount(2);
   // Privacidade: nada de e-mail, telefone ou cidade na tela pública.
@@ -171,6 +187,100 @@ test('ranking é do ciclo, por pontos ganhos, e não vaza contato', async ({ pag
   expect(text).not.toContain('@');
   expect(text).not.toContain('São Paulo');
   expect(text).not.toContain('nuy.test');
+  // A aprovação grava a projeção; a leitura seguinte já mostra, sem passo manual.
+  const entry = stack.stub.dataset.tables.ranking_entries.find(
+    (row) => row.userId === 'viewer-ana' && row.campaignId === null,
+  );
+  if (!entry) throw new Error('pontuação da fixture ausente');
+  const originalPoints = entry.earnedPoints;
+  entry.earnedPoints = 50_000;
+  try {
+    await expect(main).toContainText('300 pontos ganhos');
+    await page.reload();
+    await expect(main).toContainText('50.000 pontos ganhos');
+    await expect(
+      main
+        .getByRole('listitem')
+        .filter({ hasText: '50.000 pontos ganhos' })
+        .getByText('1º', { exact: true }),
+    ).toBeVisible();
+  } finally {
+    entry.earnedPoints = originalPoints;
+  }
+  // Ranking do desafio: só os pontos dos desafios da campanha dele.
+  await main.getByRole('link', { name: 'Desafio: Reels de verão NUY' }).click();
+  await expect(page.locator('h1')).toContainText('Ranking do desafio');
+  await expect(main).toContainText('300 pontos ganhos neste desafio');
+  await expect(main).toContainText('900 pontos ganhos');
+  await expect(main).not.toContainText('4.820');
+  // O desafio que já terminou (prazo vencido) não é mais oferecido à creator…
+  await expect(main.getByRole('link', { name: /Look de inverno/ })).toHaveCount(0);
+  // …e um link antigo para ele cai no ranking do mês, sem os pontos do desafio.
+  await openApp(page, '/app/ranking?campanha=campanha-anterior');
+  await expect(page.locator('h1')).toContainText('Ranking geral do mês');
+  await expect(main).not.toContainText('3.900');
+});
+
+test('o ranking se atualiza sozinho com a página aberta', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  // Relógio falso ANTES de abrir a tela: o temporizador nasce junto com ela.
+  await page.clock.install();
+  await openApp(page, '/app/ranking');
+  const main = page.locator('main');
+  await expect(main).toContainText('300 pontos ganhos neste mês');
+
+  const entry = stack.stub.dataset.tables.ranking_entries.find(
+    (row) => row.userId === 'viewer-ana' && row.campaignId === null,
+  );
+  if (!entry) throw new Error('pontuação da fixture ausente');
+  const originalPoints = entry.earnedPoints;
+  // Marca no DOM: se a página fosse recarregada, ela sumiria.
+  await page.evaluate(() => {
+    (window as unknown as { __semRecarga: boolean }).__semRecarga = true;
+  });
+  try {
+    // Uma aprovação em outro lugar muda o ranking; a tela aberta ainda não sabe.
+    entry.earnedPoints = 50_000;
+    await page.clock.fastForward(5_000);
+    await expect(main).toContainText('300 pontos ganhos neste mês');
+
+    // Passado um minuto com a aba visível, ela pergunta de novo sozinha.
+    await page.clock.fastForward(60_000);
+    await expect(main).toContainText('50.000 pontos ganhos neste mês');
+    expect(
+      await page.evaluate(() => (window as unknown as { __semRecarga?: boolean }).__semRecarga),
+    ).toBe(true);
+
+    // Ao voltar para a aba (depois de um tempo longe), confere na hora, sem esperar o minuto.
+    entry.earnedPoints = 61_000;
+    await page.clock.fastForward(20_000);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(main).toContainText('61.000 pontos ganhos neste mês');
+  } finally {
+    entry.earnedPoints = originalPoints;
+  }
+});
+
+test('o desafio leva ao ranking dele', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  await openApp(page, '/app/desafios/reels-de-verao-nuy');
+  const link = page.locator('main').getByRole('link', { name: 'Ver ranking do desafio' });
+  await expect(link).toHaveAttribute('href', '/app/ranking?campanha=campanha-atual');
+  await link.click();
+  await expect(page.locator('h1')).toContainText('Ranking do desafio');
+  await expect(page.locator('main')).toContainText('Pontos ganhos em Reels de verão NUY.');
+});
+
+test('o desafio encerrado leva ao ranking do mês, não ao dele', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  await openApp(page, '/app/desafios/look-de-inverno');
+  const main = page.locator('main');
+  await expect(main.getByRole('link', { name: 'Ver ranking do mês' })).toHaveAttribute(
+    'href',
+    '/app/ranking',
+  );
+  await expect(main).toContainText('Este desafio terminou');
+  await expect(main.getByRole('link', { name: 'Ver ranking do desafio' })).toHaveCount(0);
 });
 
 test('isolamento: cada sessão vê só os próprios dados', async ({ page }) => {
@@ -369,5 +479,25 @@ test('de 1920 a 375: nenhuma tela estoura na horizontal', async ({ page }) => {
       );
       expect(overflow, `${route} em ${width}px`).toBeLessThanOrEqual(1);
     }
+  }
+});
+
+test('exclusão do programa bloqueia a sessão que já estava aberta', async ({ page }) => {
+  await signIn(page, USERS.ana.email, USERS.ana.password);
+  await openApp(page, '/app');
+  const account = stack.stub.dataset.tables.users.find((row) => row.$id === 'viewer-ana');
+  if (!account) throw new Error('creator da fixture ausente');
+  const previousStatus = account.status;
+  account.status = 'removed';
+  try {
+    await page.getByRole('link', { name: 'Ranking', exact: true }).first().click();
+    await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
+    await expect(
+      page.getByRole('heading', { name: 'Acesso ao programa encerrado.' }),
+    ).toBeVisible();
+    await page.goto(`${stack.origin}/onboarding?corrigir=1`);
+    await expect(page).toHaveURL(/\/aguardando-aprovacao$/);
+  } finally {
+    account.status = previousStatus;
   }
 });

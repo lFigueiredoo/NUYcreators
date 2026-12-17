@@ -1,5 +1,5 @@
 'use client';
-import { useActionState, useId, useState } from 'react';
+import { useActionState, useCallback, useId, useState, type ChangeEvent } from 'react';
 import Link from 'next/link';
 import {
   ArrowRight,
@@ -39,10 +39,39 @@ export function AuthAccessForm({
   const [visible, setVisible] = useState(false);
   const [values, setValues] = useState({ name: '', email: '', password: '', terms: false });
 
+  // O navegador já aceita digitação e preenchimento automático antes da hidratação.
+  const syncFields = useCallback((form: HTMLFormElement | null) => {
+    if (!form) return;
+    const data = new FormData(form);
+    const next = {
+      name: String(data.get('name') ?? ''),
+      email: String(data.get('email') ?? ''),
+      password: String(data.get('password') ?? ''),
+      terms: data.has('terms'),
+    };
+    setValues((current) =>
+      current.name === next.name &&
+      current.email === next.email &&
+      current.password === next.password &&
+      current.terms === next.terms
+        ? current
+        : next,
+    );
+  }, []);
+
+  function changeField(event: ChangeEvent<HTMLInputElement>) {
+    syncFields(event.currentTarget.form);
+  }
+
   const isError = Boolean(state.message) && !state.success;
 
   return (
-    <form action={action} className={styles.form}>
+    <form
+      ref={syncFields}
+      action={action}
+      className={styles.form}
+      onSubmit={(event) => syncFields(event.currentTarget)}
+    >
       {!configured && (
         <p className={styles.notice} role="status">
           <Info size={16} aria-hidden="true" />
@@ -66,7 +95,7 @@ export function AuthAccessForm({
             minLength={2}
             maxLength={100}
             value={values.name}
-            onChange={(event) => setValues((current) => ({ ...current, name: event.target.value }))}
+            onChange={changeField}
           />
         </div>
       )}
@@ -85,7 +114,7 @@ export function AuthAccessForm({
           maxLength={254}
           placeholder="voce@exemplo.com"
           value={values.email}
-          onChange={(event) => setValues((current) => ({ ...current, email: event.target.value }))}
+          onChange={changeField}
         />
       </div>
 
@@ -105,14 +134,15 @@ export function AuthAccessForm({
             maxLength={256}
             aria-describedby={mode === 'signup' ? helpId : undefined}
             value={values.password}
-            onChange={(event) =>
-              setValues((current) => ({ ...current, password: event.target.value }))
-            }
+            onChange={changeField}
           />
           <button
             type="button"
             className={styles.toggle}
-            onClick={() => setVisible((current) => !current)}
+            onClick={(event) => {
+              syncFields(event.currentTarget.form);
+              setVisible((current) => !current);
+            }}
             aria-label={visible ? 'Ocultar senha' : 'Mostrar senha'}
             aria-pressed={visible}
           >
@@ -137,14 +167,18 @@ export function AuthAccessForm({
             name="terms"
             required
             checked={values.terms}
-            onChange={(event) =>
-              setValues((current) => ({ ...current, terms: event.target.checked }))
-            }
+            onChange={changeField}
           />
           <span>
             Declaro que tenho 18 anos ou mais e li e concordo com os{' '}
-            <Link href="/termos">Termos de Uso</Link> e a{' '}
-            <Link href="/privacidade">Política de Privacidade</Link> do NUY Creators.
+            <Link href="/termos" target="_blank" rel="noopener noreferrer">
+              Termos de Uso
+            </Link>{' '}
+            e a{' '}
+            <Link href="/privacidade" target="_blank" rel="noopener noreferrer">
+              Política de Privacidade
+            </Link>{' '}
+            do NUY Creators. Os links abrem em outra aba.
           </span>
         </label>
       )}

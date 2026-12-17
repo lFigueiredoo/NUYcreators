@@ -15,6 +15,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { dailyChallenges } from '@/features/regulation/daily-challenges';
+import { topFivePrizes } from '@/features/regulation/top-prizes';
 import type { RegulationPublication } from '@/features/workspace/services/regulation';
 import styles from '../styles/regulation.module.css';
 
@@ -30,39 +31,6 @@ const performanceScores = [
   ['Consistência semanal', '20 pontos', 'Bônus ao atingir 2 posts na semana.'],
   ['Super consistência', '70 pontos', 'Bônus ao atingir 5 posts na semana.'],
   ['Post viralizado', '150 pontos', 'Ao atingir a meta de visualizações do mês.'],
-] as const;
-
-const prizes = [
-  {
-    place: '1º',
-    label: 'Primeiro lugar',
-    reward: '3 Kits Premium NUY',
-    detail: 'Cada kit: 2 Aromatizantes, 2 Sabonetes e 1 Limpador.',
-  },
-  {
-    place: '2º',
-    label: 'Segundo lugar',
-    reward: '1 Kit Premium NUY',
-    detail: '2 Aromatizantes, 2 Sabonetes e 1 Limpador.',
-  },
-  {
-    place: '3º',
-    label: 'Terceiro lugar',
-    reward: '1 Kit Intermediário NUY',
-    detail: '1 Aromatizante, 1 Sabonete e 1 Limpador.',
-  },
-  {
-    place: '4º',
-    label: 'Quarto lugar',
-    reward: '1 Kit Básico NUY',
-    detail: '1 Aromatizante e 1 Sabonete.',
-  },
-  {
-    place: '5º',
-    label: 'Quinto lugar',
-    reward: '1 Produto NUY',
-    detail: '1 Aromatizante ou 1 Sabonete.',
-  },
 ] as const;
 
 function PendingField({ children }: { children: React.ReactNode }) {
@@ -250,7 +218,7 @@ export function RegulationScreen({ publication }: { publication: RegulationPubli
           </div>
         </div>
         <div className={styles.prizeGrid}>
-          {prizes.map((prize, index) => (
+          {topFivePrizes.map((prize, index) => (
             <article
               className={
                 index === 0 ? `${styles.prizeCard} ${styles.prizeWinner}` : styles.prizeCard
@@ -438,21 +406,11 @@ export function RegulationScreen({ publication }: { publication: RegulationPubli
             maior pontuação, sujeita ao Regulamento definitivo e às autorizações aplicáveis, é:
           </p>
           <ol>
-            <li>
-              <strong>1º lugar:</strong> 3 Kits Premium NUY.
-            </li>
-            <li>
-              <strong>2º lugar:</strong> 1 Kit Premium NUY.
-            </li>
-            <li>
-              <strong>3º lugar:</strong> 1 Kit Intermediário NUY.
-            </li>
-            <li>
-              <strong>4º lugar:</strong> 1 Kit Básico NUY.
-            </li>
-            <li>
-              <strong>5º lugar:</strong> 1 Produto NUY.
-            </li>
+            {topFivePrizes.map((prize) => (
+              <li key={prize.place}>
+                <strong>{prize.place} lugar:</strong> {prize.reward}.
+              </li>
+            ))}
           </ol>
           <p>
             <strong>5.2. Desempate:</strong> maior número de vendas convertidas; depois, maior

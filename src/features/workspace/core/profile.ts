@@ -53,6 +53,7 @@ function text(value: unknown): string {
 export async function updateOwnProfile(
   ctx: CoreContext,
   input: ProfileInput,
+  transactionId?: string,
 ): Promise<CoreResult<ProfileResult>> {
   if (!ctx.actor.userId) return failure('unauthenticated');
   const parsed = editable.safeParse(input);
@@ -64,6 +65,7 @@ export async function updateOwnProfile(
       databaseId: ctx.databaseId,
       tableId: 'profiles',
       rowId: ctx.actor.userId,
+      transactionId,
     });
   } catch (error) {
     // Perfil que ainda não existe é criado pelo onboarding, não pela edição.
@@ -78,6 +80,7 @@ export async function updateOwnProfile(
     tableId: 'profiles',
     rowId: ctx.actor.userId,
     data: { ...parsed.data, publicProfile: input.publicProfile === true },
+    transactionId,
   });
   return done({ userId: ctx.actor.userId, publicProfile: input.publicProfile === true });
 }
@@ -93,12 +96,14 @@ export async function updateOwnProfile(
 export async function syncPublicProfile(
   ctx: CoreContext,
   input: { displayName: string; publicProfile: boolean },
+  transactionId?: string,
 ): Promise<CoreResult<{ published: boolean }>> {
   if (!ctx.actor.userId) return failure('unauthenticated');
   const existing = await getTableRow(ctx.tables, {
     databaseId: ctx.databaseId,
     tableId: 'public_creator_profiles',
     rowId: ctx.actor.userId,
+    transactionId,
   }).catch((error: unknown) => {
     if (isAbsent(error)) return null;
     throw error;
@@ -110,6 +115,7 @@ export async function syncPublicProfile(
         tableId: 'public_creator_profiles',
         rowId: ctx.actor.userId,
         data: { displayName: '' },
+        transactionId,
       });
     return done({ published: false });
   }
@@ -121,6 +127,7 @@ export async function syncPublicProfile(
       tableId: 'public_creator_profiles',
       rowId: ctx.actor.userId,
       data: { displayName: name },
+      transactionId,
     });
   else
     await ctx.tables.createRow({
@@ -130,6 +137,7 @@ export async function syncPublicProfile(
       data: { userId: ctx.actor.userId, displayName: name },
       // Projeção pública sanitizada: leitura para autenticadas, escrita só backend.
       permissions: ['read("users")'],
+      transactionId,
     });
   return done({ published: true });
 }

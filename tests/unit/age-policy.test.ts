@@ -1,8 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  isAtLeastAge,
-  latestEligibleBirthDate,
-} from '../../src/features/profiles/domain/age';
+import { isAtLeastAge, latestEligibleBirthDate } from '../../src/features/profiles/domain/age';
 import { onboardingSchema } from '../../src/features/profiles/schemas/onboarding';
 
 const instant = new Date('2026-11-04T00:30:00.000Z');
@@ -19,6 +16,7 @@ describe('política civil de idade', () => {
     const march = new Date('2026-03-01T15:00:00.000Z');
     expect(isAtLeastAge('2008-02-29', 18, february)).toBe(false);
     expect(isAtLeastAge('2008-02-29', 18, march)).toBe(true);
+    expect(latestEligibleBirthDate(18, new Date('2028-02-29T15:00:00.000Z'))).toBe('2010-02-28');
   });
 
   it('rejeita menor de idade no schema compartilhado pelo cadastro e pela edição', () => {

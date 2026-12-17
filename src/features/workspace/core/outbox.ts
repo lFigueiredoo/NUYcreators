@@ -1,5 +1,15 @@
 import { Query } from 'node-appwrite';
-import { listTableRows, updateTableRow, type Row } from '../../../lib/appwrite/data/contract';
+import {
+  getTableRow,
+  listTableRows,
+  updateTableRow,
+  type Row,
+} from '../../../lib/appwrite/data/contract';
+import {
+  approvalRowId,
+  isApplicationRevision,
+  parseApprovalRecord,
+} from '../../accounts/domain/approval';
 import { done, failure, type CoreContext, type CoreResult } from './context';
 import { deliverNotification } from './notify';
 
@@ -25,6 +35,9 @@ export type OutboxOutcome = {
   /** Falhas terminais incluídas em `failed`, retiradas da fila de retry. */
   deadLettered: number;
 };
+
+export type ApprovalEmailEvent = { eventKey: string; userId: string; panelUrl: string };
+export type RejectionEmailEvent = { eventKey: string; userId: string; reason: string };
 
 /** Teto por execução: o job é idempotente, então rodar de novo continua de onde parou. */
 const BATCH = 50;
@@ -92,7 +105,11 @@ export function message(
 
 export async function processOutbox(
   ctx: CoreContext,
-  input: { limit?: number } = {},
+  input: {
+    limit?: number;
+    sendApprovalEmail?: (event: ApprovalEmailEvent) => Promise<void>;
+    sendRejectionEmail?: (event: RejectionEmailEvent) => Promise<void>;
+  } = {},
 ): Promise<CoreResult<OutboxOutcome>> {
   const limit = Math.min(Math.max(input.limit ?? BATCH, 1), BATCH);
   const pending = await listTableRows(ctx.tables, {
@@ -116,6 +133,8 @@ export async function processOutbox(
     const payload = payloadOf(event);
     const userId = text(payload.userId);
     const copy = message(type, payload);
+    const approvalEmail = type === 'creator.application_approved';
+    const rejectionEmail = type === 'creator.application_rejected';
     const attempts = Math.max(0, Math.trunc(Number(event.attempts) || 0));
     // Compatibilidade com eventos que já chegaram ao teto antes desta versão.
     if (attempts >= OUTBOX_MAX_ATTEMPTS) {
@@ -124,7 +143,7 @@ export async function processOutbox(
       deadLettered += 1;
       continue;
     }
-    if (!copy || !userId) {
+    if (!approvalEmail && !rejectionEmail && (!copy || !userId)) {
       // Evento sem destinatário ou sem texto conhecido: marcado como processado
       // para não travar a fila, mas contado como ignorado — não fingimos entrega.
       await settle(ctx, id, 'processed', attempts);
@@ -132,14 +151,46 @@ export async function processOutbox(
       continue;
     }
     try {
-      await deliverNotification(ctx, {
-        userId,
-        eventKey,
-        type: text(payload.type) || type,
-        title: copy.title,
-        body: copy.body,
-        referenceId: text(payload.submissionId) || text(payload.redemptionId) || null,
-      });
+      if (approvalEmail || rejectionEmail) {
+        const revision = rejectionEmail ? payload.revision : undefined;
+        if (revision !== undefined && !isApplicationRevision(revision))
+          throw new Error('rejection_email_invalid_revision');
+        const expectedKey = revision ? `${type}:${userId}:${revision}` : `${type}:${userId}`;
+        if (
+          !/^[a-zA-Z0-9._-]{1,36}$/.test(userId) ||
+          event.aggregateId !== userId ||
+          eventKey !== expectedKey
+        ) {
+          throw new Error('application_email_invalid_event');
+        }
+        const current = await hasAccountStatus(ctx, userId, approvalEmail ? 'active' : 'rejected');
+        const reason =
+          current && rejectionEmail
+            ? await currentRejectionReason(ctx, userId, revision ?? null)
+            : null;
+        if (!current || (rejectionEmail && reason === null)) {
+          await settle(ctx, id, 'processed', attempts);
+          skipped += 1;
+          continue;
+        }
+        if (reason !== null) {
+          if (!input.sendRejectionEmail) throw new Error('rejection_email_unavailable');
+          await input.sendRejectionEmail({ eventKey, userId, reason });
+        } else {
+          const panelUrl = text(payload.panelUrl);
+          if (!input.sendApprovalEmail || !panelUrl) throw new Error('approval_email_unavailable');
+          await input.sendApprovalEmail({ eventKey, userId, panelUrl });
+        }
+      } else if (copy) {
+        await deliverNotification(ctx, {
+          userId,
+          eventKey,
+          type: text(payload.type) || type,
+          title: copy.title,
+          body: copy.body,
+          referenceId: text(payload.submissionId) || text(payload.redemptionId) || null,
+        });
+      }
       await settle(ctx, id, 'processed', attempts);
       processed += 1;
     } catch {
@@ -154,6 +205,48 @@ export async function processOutbox(
     }
   }
   return done({ processed, failed, skipped, deadLettered });
+}
+
+async function hasAccountStatus(
+  ctx: CoreContext,
+  userId: string,
+  status: 'active' | 'rejected',
+): Promise<boolean> {
+  try {
+    const account = await getTableRow(ctx.tables, {
+      databaseId: ctx.databaseId,
+      tableId: 'users',
+      rowId: userId,
+    });
+    return account.authUserId === userId && account.status === status;
+  } catch (error) {
+    if ((error as { code?: number }).code === 404) return false;
+    throw error;
+  }
+}
+
+async function currentRejectionReason(
+  ctx: CoreContext,
+  userId: string,
+  revision: string | null,
+): Promise<string | null> {
+  let row: Row;
+  try {
+    row = await getTableRow(ctx.tables, {
+      databaseId: ctx.databaseId,
+      tableId: 'platform_settings',
+      rowId: approvalRowId(userId),
+    });
+  } catch (error) {
+    if ((error as { code?: number }).code === 404) return null;
+    throw error;
+  }
+  const application = parseApprovalRecord(row, userId);
+  if (!application) throw new Error('rejection_email_invalid_record');
+  if (application.status !== 'rejected' || application.revision !== revision) return null;
+  const reason = application.reason?.trim() ?? '';
+  if (reason.length < 3 || reason.length > 2000) throw new Error('rejection_email_invalid_reason');
+  return reason;
 }
 
 /** Fecha o evento. A espera cresce com as tentativas — falha não vira laço quente. */

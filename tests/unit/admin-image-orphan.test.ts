@@ -31,6 +31,7 @@ const clientesDeLeitura: unknown[] = [];
 let catalogoIndisponivel = false;
 /** Ids que alguma linha do catálogo ainda usa. */
 let referenciados = new Set<string>();
+let fotosDeInfluencers: Array<{ handle: string; fileId: string }> = [];
 let falhaAoApagar = false;
 let midiaConfigurada = true;
 
@@ -64,6 +65,10 @@ vi.mock('@/lib/appwrite/data', () => ({
   },
 }));
 
+vi.mock('../../src/features/admin/services/influencers', () => ({
+  readStoredInfluencers: async () => fotosDeInfluencers,
+}));
+
 const { discardUploaded, imageForForm, retireReplaced } =
   await import('../../src/features/admin/services/media');
 
@@ -85,6 +90,7 @@ beforeEach(() => {
   sequencia = 0;
   catalogoIndisponivel = false;
   referenciados = new Set();
+  fotosDeInfluencers = [];
   falhaAoApagar = false;
   midiaConfigurada = true;
 });
@@ -120,6 +126,16 @@ describe('upload concluído, gravação da linha falhando', () => {
 });
 
 describe('troca de imagem: apagar só depois de conferir', () => {
+  it('mantém o arquivo compartilhado com uma foto do carrossel', async () => {
+    arquivos.set('antigo', 'foto.webp');
+    fotosDeInfluencers = [{ handle: 'thay_emilyane', fileId: 'antigo' }];
+
+    await retireReplaced('antigo', 'novo');
+
+    expect(arquivos.has('antigo')).toBe(true);
+    expect(exclusoes).toEqual([]);
+  });
+
   it('outra linha ainda aponta para o arquivo antigo → ele é MANTIDO', async () => {
     arquivos.set('antigo', 'capa-anterior.png');
     referenciados = new Set(['antigo']);
@@ -257,5 +273,22 @@ describe('nada sobe antes de a régua decidir', () => {
     expect(resultado.ok && resultado.uploaded).toBe('arquivo-1');
     expect(resultado.ok && resultado.replaced).toBe('antigo');
     expect(resultado.ok && resultado.fileId).toBe('arquivo-1');
+  });
+});
+
+describe('fotos públicas da landing', () => {
+  it('recusa uma foto truncada antes de enviar, mesmo com assinatura PNG', async () => {
+    const result = await imageForForm({ file: capa(), keep: '', clear: false, landingPhoto: true });
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/ler a foto/) });
+    expect(arquivos.size).toBe(0);
+  });
+
+  it('recusa arquivo acima de 4 MB antes de enviar', async () => {
+    const file = new File([new Uint8Array(4 * 1024 * 1024 + 1)], 'grande.png', {
+      type: 'image/png',
+    });
+    const result = await imageForForm({ file, keep: '', clear: false, landingPhoto: true });
+    expect(result).toMatchObject({ ok: false, message: expect.stringMatching(/4 MB/) });
+    expect(arquivos.size).toBe(0);
   });
 });

@@ -1,5 +1,30 @@
 import { expect, test } from '@playwright/test';
 
+test('preserva o e-mail digitado antes de o JavaScript do login carregar', async ({ page }) => {
+  let releaseScripts!: () => void;
+  const scriptsReady = new Promise<void>((resolve) => {
+    releaseScripts = resolve;
+  });
+  await page.route(/\/_next\/static\/.*\.js(?:\?.*)?$/, async (route) => {
+    await scriptsReady;
+    await route.continue();
+  });
+
+  const email = page.getByLabel('E-mail', { exact: true });
+  try {
+    await page.goto('/login', { waitUntil: 'commit' });
+    await email.fill('criadora@nuy.test');
+  } finally {
+    releaseScripts();
+  }
+  await page.waitForLoadState('load');
+  const password = page.getByLabel('Senha', { exact: true });
+  await password.fill('senha-local-de-teste');
+  await page.getByRole('button', { name: 'Mostrar senha', exact: true }).click();
+  await expect(password).toHaveAttribute('type', 'text');
+  await expect(email).toHaveValue('criadora@nuy.test');
+});
+
 /**
  * Contrato da identidade pública de acesso (Checkpoint 4A).
  *

@@ -1,0 +1,147 @@
+.toolbar,
+.listHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.listHeader {
+  margin-bottom: 12px;
+}
+
+.listHeader h2 {
+  margin: 0;
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: var(--app-navy);
+}
+
+.catalogTable,
+.campaignEditor {
+  min-width: 0;
+}
+
+.catalogTable table tbody td {
+  padding-block: 14px;
+  vertical-align: middle;
+}
+
+.catalogTable tbody tr:nth-child(even) {
+  background: color-mix(in srgb, var(--app-deep) 42%, var(--app-warm));
+}
+
+.catalogTable tbody .selectedRow {
+  background: var(--app-gold-wash);
+}
+
+.item {
+  min-width: 11rem;
+  overflow-wrap: anywhere;
+}
+
+.itemDetail {
+  display: block;
+  margin-top: 4px;
+  color: var(--app-navy-soft);
+  font-size: 0.8rem;
+}
+
+.period,
+.listCount {
+  font-variant-numeric: tabular-nums;
+}
+
+.listCount {
+  color: var(--app-navy-soft);
+  font-size: 0.82rem;
+}
+
+.catalogTable table :is(th, td).number,
+.catalogTable table :is(th, td).action {
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.emptyStock {
+  display: inline-block;
+  padding: 3px 8px;
+  border: 1px solid color-mix(in srgb, var(--app-gold) 45%, var(--app-warm));
+  border-radius: 999px;
+  background: var(--app-gold-wash);
+  color: var(--app-gold-ink);
+  font-size: 0.78rem;
+}
+
+.actionButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 34px;
+  padding-inline: 10px;
+  border: 1px solid var(--app-line-strong);
+  border-radius: 8px;
+  background: var(--app-warm);
+  color: var(--app-navy);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+.actionButton:hover,
+.actionButton[aria-current] {
+  border-color: var(--app-sand);
+  background: var(--app-deep);
+}
+
+.actionButton:focus-visible {
+  outline: 2px solid var(--app-navy);
+  outline-offset: 2px;
+}
+
+.catalogTable .listNote {
+  margin: 9px 0 0;
+  color: var(--app-navy-soft);
+  font-size: 0.82rem;
+}
+
+.campaignColumns {
+  display: grid;
+  grid-template-columns: minmax(0, 1.85fr) minmax(300px, 1fr);
+  align-items: start;
+  gap: 18px;
+}
+
+.campaignActions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+}
+
+.campaignActions form {
+  align-items: flex-end;
+  white-space: normal;
+}
+
+.campaignEditor form > div:first-of-type {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 9px;
+}
+
+.campaignEditor textarea {
+  min-height: 74px;
+}
+
+@media (max-width: 1150px) {
+  .campaignColumns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (pointer: coarse) {
+  .actionButton {
+    min-height: 44px;
+  }
+}

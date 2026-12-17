@@ -1,0 +1,73 @@
+.overview .header {
+  margin-bottom: 8px;
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 12px;
+}
+
+.kpis > a > div:first-child {
+  min-height: 2.5rem;
+}
+
+.sections {
+  margin-top: 12px;
+}
+
+.sections > section {
+  min-width: 0;
+  margin-top: 0;
+}
+
+.overview .work th.count {
+  width: 5rem;
+  text-align: end;
+}
+
+.overview .work :is(th, td).action {
+  width: 27%;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.overview .work .redemptionNote {
+  margin-top: 10px;
+}
+
+.sections .timeline {
+  padding-inline-start: 12px;
+}
+
+.timeline > li {
+  padding: 0 0 12px 14px;
+  margin-bottom: 12px;
+  border-inline-start: 0;
+  border-block-end: 1px solid var(--adm-line);
+}
+
+.timeline > li:last-child {
+  margin-bottom: 0;
+  border-block-end: 0;
+}
+
+.timeline > li::before {
+  inset-inline-start: 0;
+  top: 8px;
+  width: 6px;
+  height: 6px;
+  background: var(--app-gold);
+}
+
+.eventMeta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 8px;
+}
+
+.eventMeta time {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}

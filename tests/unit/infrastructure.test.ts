@@ -12,6 +12,32 @@ describe('infrastructure manifest', () => {
         for (const key of group)
           expect([...t.columns.map((c) => c.key), '$createdAt']).toContain(key);
   });
+  it('indexes daily submission quota queries', () => {
+    const submissions = tables.find((table) => table.id === 'challenge_submissions');
+    expect(submissions?.indexes).toContainEqual(['userId', 'dailyActivityId', 'activityDate']);
+  });
+  it('cabe no comprimento máximo de índice medido no TablesDB', () => {
+    // Medido em produção (2026-12-11): [userId, dailyActivityId, activityDate,
+    // status] — quatro `varchar` de 255 — foi recusado com 400
+    // column_index_invalid "Index length is longer than the maximum: 768".
+    // A plataforma soma o tamanho de cada `varchar` e conta 1 para os demais
+    // tipos. O teste existe para que o índice estoure aqui, e não no apply.
+    const INDEX_MAX = 768;
+    for (const t of tables)
+      for (const group of [...t.unique, ...t.indexes]) {
+        const length = group.reduce((sum, key) => {
+          const column = t.columns.find((c) => c.key === key);
+          return sum + (column?.type === 'varchar' ? (column.size ?? 255) : 1);
+        }, 0);
+        expect({ index: `${t.id}[${group.join(',')}]`, length, cabe: length <= INDEX_MAX }).toEqual(
+          {
+            index: `${t.id}[${group.join(',')}]`,
+            length,
+            cabe: true,
+          },
+        );
+      }
+  });
   it('declares column types supported by TablesDB', () => {
     for (const t of tables)
       for (const column of t.columns) {
